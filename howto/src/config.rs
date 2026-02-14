@@ -15,15 +15,28 @@ impl Config {
 
         if !config_path.exists() {
             return Err(format!(
-                "Config file not found at {}\n\
-                Create it with: {{\"api_key\": \"your_key\", \"model\": \"openai/gpt-4o-mini\"}}",
-                config_path.display()
+                "Config file not found.\n\n\
+                Please create: {}\n\n\
+                With content:\n{}\n\n\
+                Get your API key from https://openrouter.ai/settings",
+                config_path.display(),
+                Self::template()
             ));
         }
 
         let content = fs::read_to_string(&config_path).map_err(|e| format!("Failed to read config: {}", e))?;
 
-        serde_json::from_str(&content).map_err(|e| format!("Failed to parse config: {}", e))
+        serde_json::from_str(&content).map_err(|e| {
+            format!(
+                "Invalid config format.\n\n\
+                Please create: {}\n\n\
+                With content:\n{}\n\n\
+                Error: {}",
+                config_path.display(),
+                Self::template(),
+                e
+            )
+        })
     }
 
     fn config_path() -> Result<PathBuf, String> {
@@ -36,5 +49,13 @@ impl Config {
 
     pub fn model(&self) -> String {
         self.model.clone().unwrap_or_else(|| "openai/gpt-4o-mini".to_string())
+    }
+
+    pub fn template() -> String {
+        r#"{
+  "api_key": "sk-or-v1-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "model": "openai/gpt-4o-mini"
+}"#
+        .to_string()
     }
 }

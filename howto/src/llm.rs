@@ -38,7 +38,7 @@ pub struct LlmClient {
     model: String,
 }
 
-const MAX_CONTEXT_LEN: usize = 4000;
+const MAX_CONTEXT_LEN: usize = 8000;
 
 impl LlmClient {
     pub fn new() -> Result<Self, String> {
