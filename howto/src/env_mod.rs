@@ -4,9 +4,9 @@ use std::{env, fs};
 
 use crate::cache::CacheManager;
 
-const MAX_FILES_PER_DIR: usize = 5000;
-const MAX_PROGRAMS: usize = 500;
-const MAX_HISTORY_LINES: usize = 100;
+const MAX_FILES_PER_DIR: usize = 500;
+const MAX_PROGRAMS: usize = 200;
+const MAX_HISTORY_LINES: usize = 50;
 const MAX_FILENAME_LEN: usize = 100;
 const MAX_HISTORY_LEN: usize = 500;
 
