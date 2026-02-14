@@ -117,39 +117,41 @@ fn interactive_select(commands: &[String], warnings: &HashMap<usize, String>) ->
             writeln!(io::stdout(), "{}{}{}", marker, cmd, warning).ok();
         }
 
-        if event::poll(std::time::Duration::from_millis(100)).unwrap_or(false) {
-            if let Event::Key(key) = event::read().unwrap_or(Event::Resize(80, 24)) {
-                match key.code {
-                    KeyCode::Up => {
-                        selected = selected.saturating_sub(1);
-                    }
-                    KeyCode::Down => {
-                        selected = (selected + 1).min(commands.len() - 1);
-                    }
-                    KeyCode::Enter => {
-                        let selected_cmd = &commands[selected];
-                        if let Some(cmd) = extract_command(selected_cmd) {
-                            if let Some(reason) = warnings.get(&selected) {
-                                eprintln!("\n⚠ WARNING: {}\n", reason);
-                                eprintln!("Proceed anyway? (y/n): ");
-                                let mut input = String::new();
-                                if io::stdin().read_line(&mut input).ok().is_none() || !input.trim().starts_with('y') {
-                                    execute!(io::stdout(), LeaveAlternateScreen).ok();
-                                    return Ok(());
-                                }
-                            }
-                            execute!(io::stdout(), LeaveAlternateScreen).ok();
-                            println!("\nExecuting: {}\n", cmd);
-                            exec_command(&cmd);
-                        }
-                        break Ok(());
-                    }
-                    KeyCode::Char('c') if key.modifiers.contains(event::KeyModifiers::CONTROL) => {
-                        execute!(io::stdout(), LeaveAlternateScreen).ok();
-                        std::process::exit(0);
-                    }
-                    _ => {}
+        if event::poll(std::time::Duration::from_millis(100)).unwrap_or(false)
+            && let Event::Key(key) = event::read().unwrap_or(Event::Resize(80, 24))
+        {
+            match key.code {
+                KeyCode::Up => {
+                    selected = selected.saturating_sub(1);
                 }
+                KeyCode::Down => {
+                    selected = (selected + 1).min(commands.len() - 1);
+                }
+                KeyCode::Enter => {
+                    let selected_cmd = &commands[selected];
+                    if let Some(cmd) = extract_command(selected_cmd) {
+                        if let Some(reason) = warnings.get(&selected) {
+                            eprintln!("\n⚠ WARNING: {}\n", reason);
+                            eprintln!("Proceed anyway? (y/n): ");
+                            let mut input = String::new();
+                            if io::stdin().read_line(&mut input).ok().is_none()
+                                || !input.trim().starts_with('y')
+                            {
+                                execute!(io::stdout(), LeaveAlternateScreen).ok();
+                                return Ok(());
+                            }
+                        }
+                        execute!(io::stdout(), LeaveAlternateScreen).ok();
+                        println!("\nExecuting: {}\n", cmd);
+                        exec_command(&cmd);
+                    }
+                    break Ok(());
+                }
+                KeyCode::Char('c') if key.modifiers.contains(event::KeyModifiers::CONTROL) => {
+                    execute!(io::stdout(), LeaveAlternateScreen).ok();
+                    std::process::exit(0);
+                }
+                _ => {}
             }
         }
     }
@@ -186,7 +188,7 @@ fn run_yolo(query: &str, guardrail: bool) -> Result<(), String> {
     let command = result
         .lines()
         .next()
-        .and_then(|l| extract_command(l))
+        .and_then(extract_command)
         .ok_or("No command generated")?;
 
     if guardrail {

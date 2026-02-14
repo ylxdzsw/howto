@@ -34,11 +34,12 @@ pub fn get_available_programs() -> HashSet<String> {
                 if let Ok(entries) = fs::read_dir(path) {
                     for entry in entries.flatten().take(MAX_FILES_PER_DIR) {
                         let path = entry.path();
-                        if path.is_file() && is_executable(&path) {
-                            if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                                let truncated = truncate_string(name, MAX_FILENAME_LEN);
-                                executables.push(truncated);
-                            }
+                        if path.is_file()
+                            && is_executable(&path)
+                            && let Some(name) = path.file_name().and_then(|n| n.to_str())
+                        {
+                            let truncated = truncate_string(name, MAX_FILENAME_LEN);
+                            executables.push(truncated);
                         }
                     }
                 }
@@ -72,6 +73,7 @@ fn is_executable(path: &std::path::Path) -> bool {
         .unwrap_or(false)
 }
 
+#[allow(dead_code)]
 pub fn get_directory_files(dir: &str) -> Vec<(String, bool)> {
     let mut files = Vec::new();
 
@@ -107,17 +109,15 @@ pub fn get_history() -> Vec<String> {
         home.as_ref().map(|h| format!("{}/.zsh_history", h)),
     ];
 
-    for path_opt in history_paths {
-        if let Some(path) = path_opt {
-            if let Ok(content) = fs::read_to_string(&path) {
-                for line in content.lines().rev().take(MAX_HISTORY_LINES) {
-                    let trimmed = line.trim();
-                    if !trimmed.is_empty() && !trimmed.starts_with('#') {
-                        history.push(truncate_string(trimmed, MAX_HISTORY_LEN));
-                    }
+    for path in history_paths.into_iter().flatten() {
+        if let Ok(content) = fs::read_to_string(&path) {
+            for line in content.lines().rev().take(MAX_HISTORY_LINES) {
+                let trimmed = line.trim();
+                if !trimmed.is_empty() && !trimmed.starts_with('#') {
+                    history.push(truncate_string(trimmed, MAX_HISTORY_LEN));
                 }
-                break;
             }
+            break;
         }
     }
 

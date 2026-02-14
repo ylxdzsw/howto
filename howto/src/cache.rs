@@ -153,11 +153,7 @@ impl CacheManager {
         Some(format!("{:x}", hasher.finish()))
     }
 
-    pub fn compute_history_key_safe() -> String {
-        Self::compute_history_key().unwrap_or_else(|| "default".to_string())
-    }
-
-    fn history_path_for_key(key: &str) -> Option<PathBuf> {
+    fn history_path_for_key(_key: &str) -> Option<PathBuf> {
         let shell = std::env::var("SHELL").ok()?;
         let home = std::env::var("HOME").ok()?;
 
