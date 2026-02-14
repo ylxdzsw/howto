@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
 
@@ -36,11 +38,15 @@ pub struct LlmClient {
     model: String,
 }
 
+const MAX_CONTEXT_LEN: usize = 4000;
+
 impl LlmClient {
     pub fn new() -> Result<Self, String> {
         let config = Config::load()?;
 
         let client = Client::builder()
+            .timeout(Duration::from_secs(30))
+            .connect_timeout(Duration::from_secs(10))
             .build()
             .map_err(|e| format!("Failed to create HTTP client: {}", e))?;
 
@@ -53,7 +59,17 @@ impl LlmClient {
         })
     }
 
+    fn truncate_context(&self, context: &str) -> String {
+        if context.len() <= MAX_CONTEXT_LEN {
+            context.to_string()
+        } else {
+            format!("{}...[truncated]", &context[..MAX_CONTEXT_LEN - 20])
+        }
+    }
+
     pub fn query(&self, context: &str, query: &str) -> Result<String, String> {
+        let context = self.truncate_context(context);
+
         let system_prompt = format!(
             "You are a shell command expert. Given the user's query and environment context, \
             provide up to 4 possible shell commands that accomplish the task. \
@@ -85,10 +101,26 @@ impl LlmClient {
             .header("Content-Type", "application/json")
             .json(&request)
             .send()
-            .map_err(|e| format!("HTTP request failed: {}", e))?;
+            .map_err(|e| {
+                if e.is_timeout() {
+                    "Request timed out".to_string()
+                } else if e.is_connect() {
+                    "Failed to connect to API".to_string()
+                } else {
+                    format!("HTTP request failed: {}", e)
+                }
+            })?;
 
         if !response.status().is_success() {
-            return Err(format!("API error: {}", response.status()));
+            let status = response.status();
+            if status.as_u16() == 429 {
+                return Err("Rate limited - too many requests".to_string());
+            } else if status.as_u16() == 401 {
+                return Err("Invalid API key".to_string());
+            } else if status.as_u16() >= 500 {
+                return Err("API server error - try again later".to_string());
+            }
+            return Err(format!("API error: {}", status));
         }
 
         let body: ChatResponse = response
@@ -134,10 +166,22 @@ impl LlmClient {
             .header("Content-Type", "application/json")
             .json(&request)
             .send()
-            .map_err(|e| format!("HTTP request failed: {}", e))?;
+            .map_err(|e| {
+                if e.is_timeout() {
+                    "Request timed out".to_string()
+                } else if e.is_connect() {
+                    "Failed to connect to API".to_string()
+                } else {
+                    format!("HTTP request failed: {}", e)
+                }
+            })?;
 
         if !response.status().is_success() {
-            return Err(format!("API error: {}", response.status()));
+            let status = response.status();
+            if status.as_u16() == 429 {
+                return Err("Rate limited - too many requests".to_string());
+            }
+            return Err(format!("API error: {}", status));
         }
 
         let body: ChatResponse = response

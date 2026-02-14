@@ -135,12 +135,12 @@ impl CacheManager {
         self.save(&cache);
     }
 
-    pub fn compute_history_key() -> String {
+    pub fn compute_history_key() -> Option<String> {
         use std::collections::hash_map::DefaultHasher;
         use std::hash::{Hash, Hasher};
 
-        let shell = std::env::var("SHELL").unwrap_or_default();
-        let home = std::env::var("HOME").unwrap_or_default();
+        let shell = std::env::var("SHELL").ok()?;
+        let home = std::env::var("HOME").ok()?;
 
         let history_file = if shell.contains("zsh") {
             format!("{}/.zsh_history", home)
@@ -150,7 +150,11 @@ impl CacheManager {
 
         let mut hasher = DefaultHasher::new();
         history_file.hash(&mut hasher);
-        format!("{:x}", hasher.finish())
+        Some(format!("{:x}", hasher.finish()))
+    }
+
+    pub fn compute_history_key_safe() -> String {
+        Self::compute_history_key().unwrap_or_else(|| "default".to_string())
     }
 
     fn history_path_for_key(key: &str) -> Option<PathBuf> {
