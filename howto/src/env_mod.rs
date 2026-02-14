@@ -9,6 +9,7 @@ const MAX_PROGRAMS: usize = 200;
 const MAX_HISTORY_LINES: usize = 50;
 const MAX_FILENAME_LEN: usize = 100;
 const MAX_HISTORY_LEN: usize = 500;
+const MAX_PWD_FILES: usize = 100;
 
 pub fn get_available_programs() -> HashSet<String> {
     let cache = CacheManager::new();
@@ -43,7 +44,7 @@ pub fn get_available_programs() -> HashSet<String> {
                         }
                     }
                 }
-                cache.set_directory_executables(dir, executables.clone());
+                cache.set_directory_files(dir, executables.clone(), Vec::new());
                 for exe in executables {
                     if programs.len() >= MAX_PROGRAMS {
                         break;
@@ -129,10 +130,64 @@ pub fn get_shell() -> String {
     env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_string())
 }
 
+pub fn get_ostype() -> String {
+    env::var("OSTYPE").unwrap_or_else(|_| {
+        // Fallback: try to detect from uname
+        std::process::Command::new("uname")
+            .arg("-s")
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_lowercase())
+            .unwrap_or_else(|_| "unknown".to_string())
+    })
+}
+
+pub fn get_pwd_files() -> (String, Vec<String>) {
+    let cache = CacheManager::new();
+    let pwd = env::current_dir()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|_| ".".to_string());
+
+    if let Some(files) = cache.get_directory_files(&pwd) {
+        return (pwd, files);
+    }
+
+    let mut files = Vec::new();
+    let path = PathBuf::from(&pwd);
+    if let Ok(entries) = fs::read_dir(path) {
+        for entry in entries.flatten().take(MAX_PWD_FILES) {
+            let name = truncate_string(&entry.file_name().to_string_lossy(), MAX_FILENAME_LEN);
+            let is_dir = entry.path().is_dir();
+            let prefix = if is_dir { "d:" } else { "f:" };
+            files.push(format!("{}{}", prefix, name));
+        }
+    }
+
+    // Get executables for the current directory as well
+    let mut executables = Vec::new();
+    let path = PathBuf::from(&pwd);
+    if let Ok(entries) = fs::read_dir(path) {
+        for entry in entries.flatten().take(MAX_FILES_PER_DIR) {
+            let path = entry.path();
+            if path.is_file()
+                && is_executable(&path)
+                && let Some(name) = path.file_name().and_then(|n| n.to_str())
+            {
+                let truncated = truncate_string(name, MAX_FILENAME_LEN);
+                executables.push(truncated);
+            }
+        }
+    }
+
+    cache.set_directory_files(&pwd, executables, files.clone());
+    (pwd, files)
+}
+
 pub fn build_context() -> String {
     let programs = get_available_programs();
     let history = get_history();
     let shell = get_shell();
+    let ostype = get_ostype();
+    let (pwd, pwd_files) = get_pwd_files();
 
     let programs_str = programs
         .iter()
@@ -141,9 +196,10 @@ pub fn build_context() -> String {
         .collect::<Vec<_>>()
         .join(", ");
     let history_str = history.join("\n");
+    let pwd_files_str = pwd_files.join(", ");
 
     format!(
-        "Available programs: {}\nShell: {}\nRecent history:\n{}",
-        programs_str, shell, history_str
+        "PWD: {}\nFiles in PWD: {}\nAvailable programs: {}\nOSTYPE: {}\nShell: {}\nRecent history:\n{}",
+        pwd, pwd_files_str, programs_str, ostype, shell, history_str
     )
 }

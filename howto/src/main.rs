@@ -66,7 +66,7 @@ fn run_howto(query: &str, guardrail: bool) -> Result<(), String> {
     let context = env_mod::build_context();
 
     let client = LlmClient::new()?;
-    let result = client.query(&context, query)?;
+    let result = client.query(&context, query, false)?;
 
     let commands: Vec<String> = result
         .lines()
@@ -85,7 +85,7 @@ fn run_howto(query: &str, guardrail: bool) -> Result<(), String> {
             .enumerate()
             .filter_map(|(i, cmd)| {
                 extract_command(cmd).map(|c| {
-                    let (_, reason) = client.guardrail(&context, &c).unwrap_or((true, String::new()));
+                    let (_, reason) = client.guardrail(&context, &c, query).unwrap_or((true, String::new()));
                     (i, reason)
                 })
             })
@@ -134,9 +134,7 @@ fn interactive_select(commands: &[String], warnings: &HashMap<usize, String>) ->
                             eprintln!("\n⚠ WARNING: {}\n", reason);
                             eprintln!("Proceed anyway? (y/n): ");
                             let mut input = String::new();
-                            if io::stdin().read_line(&mut input).ok().is_none()
-                                || !input.trim().starts_with('y')
-                            {
+                            if io::stdin().read_line(&mut input).ok().is_none() || !input.trim().starts_with('y') {
                                 execute!(io::stdout(), LeaveAlternateScreen).ok();
                                 return Ok(());
                             }
@@ -183,7 +181,7 @@ fn run_yolo(query: &str, guardrail: bool) -> Result<(), String> {
     let context = env_mod::build_context();
 
     let client = LlmClient::new()?;
-    let result = client.query(&context, query)?;
+    let result = client.query(&context, query, true)?;
 
     let command = result
         .lines()
@@ -194,7 +192,7 @@ fn run_yolo(query: &str, guardrail: bool) -> Result<(), String> {
     if guardrail {
         println!("Running guardrail check...");
         let client = LlmClient::new()?;
-        let (is_safe, reason) = client.guardrail(&context, &command)?;
+        let (is_safe, reason) = client.guardrail(&context, &command, query)?;
         if !is_safe {
             eprintln!();
             eprintln!("========================================");

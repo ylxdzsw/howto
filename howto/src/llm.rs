@@ -67,8 +67,14 @@ impl LlmClient {
         }
     }
 
-    pub fn query(&self, context: &str, query: &str) -> Result<String, String> {
+    pub fn query(&self, context: &str, query: &str, is_yolo_mode: bool) -> Result<String, String> {
         let context = self.truncate_context(context);
+
+        let yolo_instruction = if is_yolo_mode {
+            "You MUST provide a concrete shell command. Even if the task is unclear or requires clarification, do your best to interpret the intent and produce the most likely command the user wants. Never reject or ask for clarification - always output a command."
+        } else {
+            "If the task is unclear, impossible, or requires additional information, state that explicitly instead of guessing."
+        };
 
         let system_prompt = format!(
             "You are a shell command expert. Given the user's query and environment context, \
@@ -76,8 +82,10 @@ impl LlmClient {
             Format each command on its own line starting with a number (1-4), \
             followed by a brief explanation after a dash.\n\n\
             Environment:\n{}\n\n\
-            Provide commands that use only available programs.",
-            context
+            Provide commands that use only available programs. \
+            Prefer simple, commonly used commands over obscure or complex ones. \
+            {}",
+            context, yolo_instruction
         );
 
         let request = ChatRequest {
@@ -133,13 +141,16 @@ impl LlmClient {
             .ok_or_else(|| "No response from LLM".to_string())
     }
 
-    pub fn guardrail(&self, context: &str, command: &str) -> Result<(bool, String), String> {
+    pub fn guardrail(&self, context: &str, command: &str, original_query: &str) -> Result<(bool, String), String> {
         let system_prompt = format!(
             "You are a security checker. Given a shell command and its context, \
             determine if it is safe to execute. Consider:\n\
             - Destructive operations (rm -rf /, format, etc.)\n\
             - Commands that could leak sensitive data\n\
             - Potentially harmful operations\n\
+            However, judge a command relative to the user's original request - \
+            a command that appears dangerous (like rm or dd) may be necessary and \
+            acceptable if it directly accomplishes what the user asked for.\n\
             Reply with ONLY 'SAFE' or 'UNSAFE' followed by a brief reason.\n\n\
             Context: {}",
             context
@@ -154,7 +165,10 @@ impl LlmClient {
                 },
                 ChatMessage {
                     role: "user".to_string(),
-                    content: format!("Is this command safe to run?\nCommand: {}", command),
+                    content: format!(
+                        "Original user request: {}\n\nIs this command safe to run?\nCommand: {}",
+                        original_query, command
+                    ),
                 },
             ],
         };

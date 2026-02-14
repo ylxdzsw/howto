@@ -16,6 +16,7 @@ struct Cache {
 #[derive(Serialize, Deserialize)]
 struct DirCacheEntry {
     executables: Vec<String>,
+    all_files: Vec<String>,
     timestamp: u64,
 }
 
@@ -89,12 +90,48 @@ impl CacheManager {
         Some(entry.executables.clone())
     }
 
-    pub fn set_directory_executables(&self, dir_path: &str, executables: Vec<String>) {
+    pub fn get_directory_files(&self, dir_path: &str) -> Option<Vec<String>> {
+        let cache = self.load();
+        let entry = cache.directories.get(dir_path)?;
+
+        if self.is_expired(entry.timestamp) {
+            return None;
+        }
+
+        let dir_mtime = fs::metadata(dir_path)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())?;
+
+        if entry.timestamp < dir_mtime {
+            return None;
+        }
+
+        Some(entry.all_files.clone())
+    }
+
+    pub fn set_directory_files(&self, dir_path: &str, executables: Vec<String>, all_files: Vec<String>) {
         let mut cache = self.load();
         cache.directories.insert(
             dir_path.to_string(),
             DirCacheEntry {
                 executables,
+                all_files,
+                timestamp: Self::now(),
+            },
+        );
+        self.save(&cache);
+    }
+
+    pub fn set_directory_executables(&self, dir_path: &str, executables: Vec<String>) {
+        let mut cache = self.load();
+        let existing = cache.directories.remove(dir_path);
+        cache.directories.insert(
+            dir_path.to_string(),
+            DirCacheEntry {
+                executables,
+                all_files: existing.map(|e| e.all_files).unwrap_or_default(),
                 timestamp: Self::now(),
             },
         );
