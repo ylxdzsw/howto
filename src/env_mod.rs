@@ -9,7 +9,6 @@ const MAX_PROGRAMS: usize = 200;
 const MAX_HISTORY_LINES: usize = 50;
 const MAX_FILENAME_LEN: usize = 100;
 const MAX_HISTORY_TOTAL_LEN: usize = 2000;
-const MAX_PWD_FILES: usize = 100;
 
 pub fn get_available_programs() -> HashSet<String> {
     let cache = CacheManager::new();
@@ -155,28 +154,20 @@ pub fn get_pwd_files() -> (String, Vec<String>) {
     }
 
     let mut files = Vec::new();
-    let path = PathBuf::from(&pwd);
-    if let Ok(entries) = fs::read_dir(path) {
-        for entry in entries.flatten().take(MAX_PWD_FILES) {
-            let name = truncate_string(&entry.file_name().to_string_lossy(), MAX_FILENAME_LEN);
-            let is_dir = entry.path().is_dir();
-            let prefix = if is_dir { "d:" } else { "f:" };
-            files.push(format!("{}{}", prefix, name));
-        }
-    }
-
-    // Get executables for the current directory as well
     let mut executables = Vec::new();
     let path = PathBuf::from(&pwd);
     if let Ok(entries) = fs::read_dir(path) {
         for entry in entries.flatten().take(MAX_FILES_PER_DIR) {
-            let path = entry.path();
-            if path.is_file()
-                && is_executable(&path)
-                && let Some(name) = path.file_name().and_then(|n| n.to_str())
-            {
-                let truncated = truncate_string(name, MAX_FILENAME_LEN);
-                executables.push(truncated);
+            let entry_path = entry.path();
+            let name = truncate_string(&entry.file_name().to_string_lossy(), MAX_FILENAME_LEN);
+
+            if entry_path.is_dir() {
+                files.push(format!("d:{}", name));
+            } else {
+                files.push(format!("f:{}", name));
+                if is_executable(&entry_path) {
+                    executables.push(name.clone());
+                }
             }
         }
     }

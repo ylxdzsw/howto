@@ -164,7 +164,21 @@ fn extract_command(line: &str) -> Option<String> {
     if parts.len() == 2 {
         Some(parts[0].splitn(2, '.').nth(1).unwrap_or(parts[0]).trim().to_string())
     } else {
-        Some(line.split_whitespace().skip(1).collect::<Vec<_>>().join(" "))
+        let cmd = line.trim();
+        if cmd.starts_with(|c: char| c.is_ascii_digit()) {
+            if let Some(dot_pos) = cmd.find('.') {
+                Some(cmd[dot_pos + 1..].trim().to_string())
+            } else {
+                let parts: Vec<&str> = cmd.split_whitespace().collect();
+                if parts.len() >= 2 {
+                    Some(parts[1..].join(" "))
+                } else {
+                    Some(cmd.to_string())
+                }
+            }
+        } else {
+            Some(cmd.to_string())
+        }
     }
 }
 

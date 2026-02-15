@@ -78,7 +78,7 @@ impl LlmClient {
 
         let system_prompt = format!(
             "You are a shell command expert. Given the user's query and environment context, \
-            provide up to 4 possible shell commands that accomplish the task. \
+            provide between 2 and 4 possible shell commands that accomplish the task. \
             Format each command on its own line starting with a number (1-4), \
             followed by a brief explanation after \"  # \" (two spaces, hash, space).\n\n\
             Environment:\n{}\n\n\
