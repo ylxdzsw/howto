@@ -73,23 +73,6 @@ fn is_executable(path: &std::path::Path) -> bool {
         .unwrap_or(false)
 }
 
-#[allow(dead_code)]
-pub fn get_directory_files(dir: &str) -> Vec<(String, bool)> {
-    let mut files = Vec::new();
-
-    if let Ok(entries) = fs::read_dir(dir) {
-        for entry in entries.flatten().take(MAX_FILES_PER_DIR) {
-            let path = entry.path();
-            let name = truncate_string(&entry.file_name().to_string_lossy(), MAX_FILENAME_LEN);
-            let is_dir = path.is_dir();
-            files.push((name, is_dir));
-        }
-    }
-
-    files
-}
-
-// We choose to include raw lines for robustness and simplicity. LLM should automatically understand it.
 pub fn get_history() -> (String, bool) {
     let home = env::var("HOME").ok();
     let shell = get_shell();
@@ -104,14 +87,14 @@ pub fn get_history() -> (String, bool) {
 
     let mut history_lines = Vec::new();
 
-    if let Some(path) = history_path {
-        if let Ok(bytes) = fs::read(&path) {
-            let content = String::from_utf8_lossy(&bytes);
-            for line in content.lines().rev().take(MAX_HISTORY_LINES) {
-                let trimmed = line.trim();
-                if !trimmed.is_empty() {
-                    history_lines.push(trimmed.to_string());
-                }
+    if let Some(path) = history_path
+        && let Ok(bytes) = fs::read(&path)
+    {
+        let content = String::from_utf8_lossy(&bytes);
+        for line in content.lines().rev().take(MAX_HISTORY_LINES) {
+            let trimmed = line.trim();
+            if !trimmed.is_empty() {
+                history_lines.push(trimmed.to_string());
             }
         }
     }
@@ -134,7 +117,6 @@ pub fn get_shell() -> String {
 
 pub fn get_ostype() -> String {
     env::var("OSTYPE").unwrap_or_else(|_| {
-        // Fallback: try to detect from uname
         std::process::Command::new("uname")
             .arg("-s")
             .output()

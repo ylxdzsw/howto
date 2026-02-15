@@ -50,7 +50,7 @@ pub fn log_query(query: &str) {
 
 pub fn log_prompt(prompt: &str) {
     log_message("🧠 PROMPT SENT TO LLM:");
-    log_message(&format!("{}", prompt));
+    log_message(prompt);
 }
 
 pub fn log_command(cmd: &str) {
@@ -64,7 +64,7 @@ pub fn log_api_request(url: &str, method: &str) {
 pub fn log_api_response(status: u16, body: &str) {
     log_message(&format!("📡 API RESPONSE: Status {}", status));
     log_message("📄 RESPONSE BODY:");
-    log_message(&format!("{}", body));
+    log_message(body);
 }
 
 pub fn log_api_error(error: &str) {

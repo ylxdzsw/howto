@@ -4,6 +4,8 @@ use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
 
 use crate::config::Config;
+#[cfg(debug_assertions)]
+use crate::debug;
 
 #[derive(Serialize)]
 struct ChatMessage {
@@ -102,6 +104,9 @@ impl LlmClient {
             ],
         };
 
+        #[cfg(debug_assertions)]
+        debug::log_api_request("https://openrouter.ai/api/v1/chat/completions", "POST");
+
         let response = self
             .client
             .post("https://openrouter.ai/api/v1/chat/completions")
@@ -110,6 +115,8 @@ impl LlmClient {
             .json(&request)
             .send()
             .map_err(|e| {
+                #[cfg(debug_assertions)]
+                debug::log_api_error(&format!("HTTP request failed: {}", e));
                 if e.is_timeout() {
                     "Request timed out".to_string()
                 } else if e.is_connect() {
@@ -119,8 +126,13 @@ impl LlmClient {
                 }
             })?;
 
-        if !response.status().is_success() {
-            let status = response.status();
+        let status = response.status();
+        let body_text = response.text().map_err(|e| format!("Failed to read response: {}", e))?;
+
+        #[cfg(debug_assertions)]
+        debug::log_api_response(status.as_u16(), &body_text);
+
+        if !status.is_success() {
             if status.as_u16() == 429 {
                 return Err("Rate limited - too many requests".to_string());
             } else if status.as_u16() == 401 {
@@ -131,9 +143,8 @@ impl LlmClient {
             return Err(format!("API error: {}", status));
         }
 
-        let body: ChatResponse = response
-            .json()
-            .map_err(|e| format!("Failed to parse response: {}", e))?;
+        let body: ChatResponse =
+            serde_json::from_str(&body_text).map_err(|e| format!("Failed to parse response: {}", e))?;
 
         body.choices
             .first()
@@ -186,6 +197,9 @@ impl LlmClient {
             ],
         };
 
+        #[cfg(debug_assertions)]
+        debug::log_api_request("https://openrouter.ai/api/v1/chat/completions", "POST");
+
         let response = self
             .client
             .post("https://openrouter.ai/api/v1/chat/completions")
@@ -194,6 +208,8 @@ impl LlmClient {
             .json(&request)
             .send()
             .map_err(|e| {
+                #[cfg(debug_assertions)]
+                debug::log_api_error(&format!("HTTP request failed: {}", e));
                 if e.is_timeout() {
                     "Request timed out".to_string()
                 } else if e.is_connect() {
@@ -203,17 +219,21 @@ impl LlmClient {
                 }
             })?;
 
-        if !response.status().is_success() {
-            let status = response.status();
+        let status = response.status();
+        let body_text = response.text().map_err(|e| format!("Failed to read response: {}", e))?;
+
+        #[cfg(debug_assertions)]
+        debug::log_api_response(status.as_u16(), &body_text);
+
+        if !status.is_success() {
             if status.as_u16() == 429 {
                 return Err("Rate limited - too many requests".to_string());
             }
             return Err(format!("API error: {}", status));
         }
 
-        let body: ChatResponse = response
-            .json()
-            .map_err(|e| format!("Failed to parse response: {}", e))?;
+        let body: ChatResponse =
+            serde_json::from_str(&body_text).map_err(|e| format!("Failed to parse response: {}", e))?;
 
         let result = body
             .choices

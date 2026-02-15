@@ -10,9 +10,15 @@ mod config;
 mod env_mod;
 mod llm;
 
+#[cfg(debug_assertions)]
+mod debug;
+
 use llm::LlmClient;
 
 fn main() {
+    #[cfg(debug_assertions)]
+    debug::log_session_start();
+
     let args: Vec<String> = env::args().collect();
 
     let binary_name = std::env::current_exe()
@@ -63,7 +69,13 @@ fn main() {
 }
 
 fn run_howto(query: &str, guardrail: bool) -> Result<(), String> {
+    #[cfg(debug_assertions)]
+    debug::log_query(query);
+
     let context = env_mod::build_context();
+
+    #[cfg(debug_assertions)]
+    debug::log_prompt(&context);
 
     let client = LlmClient::new()?;
     let result = client.query(&context, query, false)?;
@@ -145,6 +157,8 @@ fn interactive_select(commands: &[String], warnings: &HashMap<usize, String>) ->
                         }
                         execute!(io::stdout(), LeaveAlternateScreen).ok();
                         println!("\nExecuting: {}\n", cmd);
+                        #[cfg(debug_assertions)]
+                        debug::log_command(&cmd);
                         exec_command(&cmd);
                     }
                     break Ok(());
@@ -162,7 +176,14 @@ fn interactive_select(commands: &[String], warnings: &HashMap<usize, String>) ->
 fn extract_command(line: &str) -> Option<String> {
     let parts: Vec<&str> = line.splitn(2, "  # ").collect();
     if parts.len() == 2 {
-        Some(parts[0].splitn(2, '.').nth(1).unwrap_or(parts[0]).trim().to_string())
+        Some(
+            parts[0]
+                .split_once('.')
+                .map(|x| x.1)
+                .unwrap_or(parts[0])
+                .trim()
+                .to_string(),
+        )
     } else {
         let cmd = line.trim();
         if cmd.starts_with(|c: char| c.is_ascii_digit()) {
@@ -210,7 +231,7 @@ fn run_yolo(query: &str, guardrail: bool) -> Result<(), String> {
     if guardrail {
         println!("Running guardrail check...");
         let client = LlmClient::new()?;
-        let guardrail_results = client.guardrail(&context, &[command.clone()], query)?;
+        let guardrail_results = client.guardrail(&context, std::slice::from_ref(&command), query)?;
         let (is_safe, reason) = guardrail_results.first().cloned().unwrap_or((true, String::new()));
         if !is_safe {
             eprintln!();
