@@ -70,3 +70,7 @@ pub fn log_api_response(status: u16, body: &str) {
 pub fn log_api_error(error: &str) {
     log_message(&format!("❌ API ERROR: {}", error));
 }
+
+pub fn log_custom(message: &str) {
+    log_message(message);
+}

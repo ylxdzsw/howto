@@ -80,23 +80,24 @@ fn run_howto(query: &str, guardrail: bool) -> Result<(), String> {
     let client = LlmClient::new()?;
     let result = client.query(&context, query, false)?;
 
-    let commands: Vec<String> = result
-        .lines()
-        .filter(|l| !l.trim().is_empty())
-        .map(|l| l.to_string())
-        .collect();
-
-    if commands.is_empty() {
+    if result.commands.is_empty() {
         return Err("No commands generated".to_string());
     }
 
+    let command_strings: Vec<String> = result
+        .commands
+        .iter()
+        .map(|cmd| format!("{}  # {}", cmd.command, cmd.explanation))
+        .collect();
+
     let warnings: HashMap<usize, String> = if guardrail {
         let client = LlmClient::new()?;
-        let extracted_commands: Vec<String> = commands.iter().filter_map(|cmd| extract_command(cmd)).collect();
+        let extracted_commands: Vec<String> = result.commands.iter().map(|cmd| cmd.command.clone()).collect();
         let guardrail_results = client
             .guardrail(&context, &extracted_commands, query)
             .unwrap_or_else(|_| vec![(true, String::new()); extracted_commands.len()]);
-        commands
+        result
+            .commands
             .iter()
             .enumerate()
             .filter_map(|(i, _)| {
@@ -111,10 +112,14 @@ fn run_howto(query: &str, guardrail: bool) -> Result<(), String> {
         HashMap::new()
     };
 
-    interactive_select(&commands, &warnings)
+    interactive_select(&command_strings, &warnings, &result.commands)
 }
 
-fn interactive_select(commands: &[String], warnings: &HashMap<usize, String>) -> Result<(), String> {
+fn interactive_select(
+    command_strings: &[String],
+    warnings: &HashMap<usize, String>,
+    commands: &[llm::Command],
+) -> Result<(), String> {
     use crossterm::event::{self, Event, KeyCode};
     use crossterm::execute;
     use crossterm::terminal::{Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen};
@@ -127,10 +132,10 @@ fn interactive_select(commands: &[String], warnings: &HashMap<usize, String>) ->
         execute!(io::stdout(), Clear(ClearType::All)).ok();
         writeln!(io::stdout(), "↑↓ to select, Enter to execute, Ctrl+C to abort\n").ok();
 
-        for (i, cmd) in commands.iter().enumerate() {
+        for (i, cmd_str) in command_strings.iter().enumerate() {
             let marker = if i == selected { "▶" } else { " " };
             let warning = warnings.get(&i).map(|r| format!(" [⚠ {}]", r)).unwrap_or_default();
-            writeln!(io::stdout(), "{}{}{}", marker, cmd, warning).ok();
+            writeln!(io::stdout(), "{}{}{}", marker, cmd_str, warning).ok();
         }
 
         if event::poll(std::time::Duration::from_millis(100)).unwrap_or(false)
@@ -141,27 +146,24 @@ fn interactive_select(commands: &[String], warnings: &HashMap<usize, String>) ->
                     selected = selected.saturating_sub(1);
                 }
                 KeyCode::Down => {
-                    selected = (selected + 1).min(commands.len() - 1);
+                    selected = (selected + 1).min(command_strings.len() - 1);
                 }
                 KeyCode::Enter => {
-                    let selected_cmd = &commands[selected];
-                    if let Some(cmd) = extract_command(selected_cmd) {
-                        if let Some(reason) = warnings.get(&selected) {
-                            eprintln!("\n⚠ WARNING: {}\n", reason);
-                            eprintln!("Proceed anyway? (y/n): ");
-                            let mut input = String::new();
-                            if io::stdin().read_line(&mut input).ok().is_none() || !input.trim().starts_with('y') {
-                                execute!(io::stdout(), LeaveAlternateScreen).ok();
-                                return Ok(());
-                            }
+                    let cmd = &commands[selected].command;
+                    if let Some(reason) = warnings.get(&selected) {
+                        eprintln!("\n⚠ WARNING: {}\n", reason);
+                        eprintln!("Proceed anyway? (y/n): ");
+                        let mut input = String::new();
+                        if io::stdin().read_line(&mut input).ok().is_none() || !input.trim().starts_with('y') {
+                            execute!(io::stdout(), LeaveAlternateScreen).ok();
+                            return Ok(());
                         }
-                        execute!(io::stdout(), LeaveAlternateScreen).ok();
-                        println!("\nExecuting: {}\n", cmd);
-                        #[cfg(debug_assertions)]
-                        debug::log_command(&cmd);
-                        exec_command(&cmd);
                     }
-                    break Ok(());
+                    execute!(io::stdout(), LeaveAlternateScreen).ok();
+                    println!("\nExecuting: {}\n", cmd);
+                    #[cfg(debug_assertions)]
+                    debug::log_command(&cmd);
+                    exec_command(&cmd);
                 }
                 KeyCode::Char('c') if key.modifiers.contains(event::KeyModifiers::CONTROL) => {
                     execute!(io::stdout(), LeaveAlternateScreen).ok();
@@ -169,36 +171,6 @@ fn interactive_select(commands: &[String], warnings: &HashMap<usize, String>) ->
                 }
                 _ => {}
             }
-        }
-    }
-}
-
-fn extract_command(line: &str) -> Option<String> {
-    let parts: Vec<&str> = line.splitn(2, "  # ").collect();
-    if parts.len() == 2 {
-        Some(
-            parts[0]
-                .split_once('.')
-                .map(|x| x.1)
-                .unwrap_or(parts[0])
-                .trim()
-                .to_string(),
-        )
-    } else {
-        let cmd = line.trim();
-        if cmd.starts_with(|c: char| c.is_ascii_digit()) {
-            if let Some(dot_pos) = cmd.find('.') {
-                Some(cmd[dot_pos + 1..].trim().to_string())
-            } else {
-                let parts: Vec<&str> = cmd.split_whitespace().collect();
-                if parts.len() >= 2 {
-                    Some(parts[1..].join(" "))
-                } else {
-                    Some(cmd.to_string())
-                }
-            }
-        } else {
-            Some(cmd.to_string())
         }
     }
 }
@@ -223,9 +195,9 @@ fn run_yolo(query: &str, guardrail: bool) -> Result<(), String> {
     let result = client.query(&context, query, true)?;
 
     let command = result
-        .lines()
-        .next()
-        .and_then(extract_command)
+        .commands
+        .first()
+        .map(|cmd| cmd.command.clone())
         .ok_or("No command generated")?;
 
     if guardrail {

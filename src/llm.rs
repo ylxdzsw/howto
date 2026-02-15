@@ -7,6 +7,28 @@ use crate::config::Config;
 #[cfg(debug_assertions)]
 use crate::debug;
 
+#[derive(Serialize, Deserialize, Debug)]
+pub struct Command {
+    pub command: String,
+    pub explanation: String,
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+pub struct CommandsResponse {
+    pub commands: Vec<Command>,
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+pub struct GuardrailResult {
+    pub is_safe: bool,
+    pub reason: String,
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+pub struct GuardrailResponse {
+    pub results: Vec<GuardrailResult>,
+}
+
 #[derive(Serialize)]
 struct ChatMessage {
     role: String,
@@ -19,11 +41,34 @@ struct ReasoningConfig {
 }
 
 #[derive(Serialize)]
+struct ResponseFormatJsonSchema {
+    name: String,
+    schema: serde_json::Value,
+}
+
+#[derive(Serialize)]
+struct ResponseFormat {
+    #[serde(rename = "type")]
+    type_: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    json_schema: Option<ResponseFormatJsonSchema>,
+}
+
+#[derive(Serialize)]
+struct Plugin {
+    id: String,
+}
+
+#[derive(Serialize)]
 struct ChatRequest {
     model: String,
     messages: Vec<ChatMessage>,
     #[serde(skip_serializing_if = "Option::is_none")]
     reasoning: Option<ReasoningConfig>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    response_format: Option<ResponseFormat>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    plugins: Option<Vec<Plugin>>,
 }
 
 #[derive(Deserialize)]
@@ -79,24 +124,24 @@ impl LlmClient {
         }
     }
 
-    pub fn query(&self, context: &str, query: &str, is_yolo_mode: bool) -> Result<String, String> {
+    pub fn query(&self, context: &str, query: &str, is_yolo_mode: bool) -> Result<CommandsResponse, String> {
         let context = self.truncate_context(context);
 
         let yolo_instruction = if is_yolo_mode {
-            "You MUST provide a concrete shell command. Even if the task is unclear or requires clarification, do your best to interpret the intent and produce the most likely command the user wants. Never reject or ask for clarification - always output a command."
+            "You MUST provide exactly 1 concrete shell command. Even if the task is unclear or requires clarification, do your best to interpret the intent and produce the most likely command the user wants. Never reject or ask for clarification - always output a command."
         } else {
-            "If the task is unclear, impossible, or requires additional information, state that explicitly instead of guessing."
+            "Provide between 2 and 4 possible shell commands. If the task is unclear, impossible, or requires additional information, still provide commands that attempt to address the user's intent as best as possible."
         };
 
         let system_prompt = format!(
             "You are a shell command expert. Given the user's query and environment context, \
-            provide between 2 and 4 possible shell commands that accomplish the task. \
-            Format each command on its own line starting with a number (1-4), \
-            followed by a brief explanation after \"  # \" (two spaces, hash, space).\n\n\
-            Environment:\n{}\n\n\
-            Provide commands that use only available programs. \
-            Prefer simple, commonly used commands over obscure or complex ones. \
-            {}",
+             provide shell commands that accomplish the task.\n\n\
+             Environment:\n{}\n\n\
+             Provide commands that use only available programs. \
+             Prefer simple, commonly used commands over obscure or complex ones. \
+             {}\n\n\
+             YOU MUST RESPOND WITH ONLY A JSON OBJECT, NO OTHER TEXT. \
+             The JSON must match this schema: {{ \"commands\": [ {{ \"command\": \"shell command here\", \"explanation\": \"brief explanation\" }} ] }}",
             context, yolo_instruction
         );
 
@@ -107,6 +152,15 @@ impl LlmClient {
         } else {
             None
         };
+
+        let response_format = Some(ResponseFormat {
+            type_: "json_object".to_string(),
+            json_schema: None,
+        });
+
+        let plugins = Some(vec![Plugin {
+            id: "response-healing".to_string(),
+        }]);
 
         let request = ChatRequest {
             model: self.model.clone(),
@@ -121,10 +175,17 @@ impl LlmClient {
                 },
             ],
             reasoning,
+            response_format,
+            plugins,
         };
 
         #[cfg(debug_assertions)]
-        debug::log_api_request("https://openrouter.ai/api/v1/chat/completions", "POST");
+        {
+            debug::log_api_request("https://openrouter.ai/api/v1/chat/completions", "POST");
+            if let Ok(request_json) = serde_json::to_string_pretty(&request) {
+                debug::log_custom(&format!("📤 REQUEST BODY:\n{}", request_json));
+            }
+        }
 
         let response = self
             .client
@@ -167,12 +228,99 @@ impl LlmClient {
         let body: ChatResponse =
             serde_json::from_str(&body_text).map_err(|e| format!("Failed to parse response: {}", e))?;
 
-        body.choices
+        let content = body
+            .choices
             .first()
             .map(|c| c.message.content.clone())
-            .ok_or_else(|| "No response from LLM".to_string())
+            .ok_or_else(|| "No response from LLM".to_string())?;
+
+        match serde_json::from_str::<CommandsResponse>(&content) {
+            Ok(response) => Ok(response),
+            Err(_) => parse_plain_text_commands(&content, is_yolo_mode),
+        }
+    }
+}
+
+fn parse_plain_text_commands(content: &str, is_yolo_mode: bool) -> Result<CommandsResponse, String> {
+    let lines: Vec<String> = content
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| l.to_string())
+        .collect();
+
+    let mut commands = Vec::new();
+
+    for line in lines {
+        if let Some((cmd, explanation)) = parse_command_line(&line) {
+            commands.push(Command {
+                command: cmd,
+                explanation,
+            });
+        }
     }
 
+    if commands.is_empty() {
+        return Err("No commands found in response".to_string());
+    }
+
+    if is_yolo_mode {
+        Ok(CommandsResponse {
+            commands: vec![commands.into_iter().next().unwrap()],
+        })
+    } else {
+        Ok(CommandsResponse { commands })
+    }
+}
+
+fn parse_command_line(line: &str) -> Option<(String, String)> {
+    let line = line.trim();
+
+    let parts: Vec<&str> = line.splitn(2, "  # ").collect();
+    if parts.len() == 2 {
+        let cmd = parts[0]
+            .split_once('.')
+            .map(|x| x.1)
+            .unwrap_or(parts[0])
+            .trim()
+            .to_string();
+        return Some((cmd, parts[1].trim().to_string()));
+    }
+
+    let parts: Vec<&str> = line.splitn(2, " - ").collect();
+    if parts.len() == 2 {
+        let cmd = parts[0]
+            .split_once('.')
+            .map(|x| x.1)
+            .unwrap_or(parts[0])
+            .trim()
+            .trim_matches('`')
+            .to_string();
+        return Some((cmd, parts[1].trim().to_string()));
+    }
+
+    let cmd = if line.starts_with(|c: char| c.is_ascii_digit()) {
+        if let Some(dot_pos) = line.find('.') {
+            line[dot_pos + 1..].trim().trim_matches('`').to_string()
+        } else {
+            let parts: Vec<&str> = line.split_whitespace().collect();
+            if parts.len() >= 2 {
+                parts[1..].join(" ").trim_matches('`').to_string()
+            } else {
+                line.trim().trim_matches('`').to_string()
+            }
+        }
+    } else {
+        line.trim().trim_matches('`').to_string()
+    };
+
+    if !cmd.is_empty() {
+        Some((cmd, "".to_string()))
+    } else {
+        None
+    }
+}
+
+impl LlmClient {
     pub fn guardrail(
         &self,
         context: &str,
@@ -188,18 +336,27 @@ impl LlmClient {
 
         let system_prompt = format!(
             "You are a security checker. Given multiple shell commands and their context, \
-            determine if each command is safe to execute. Consider:\n\
-            - Destructive operations (rm -rf /, format, etc.)\n\
-            - Commands that could leak sensitive data\n\
-            - Potentially harmful operations\n\
-            However, judge each command relative to the user's original request - \
-            a command that appears dangerous (like rm or dd) may be necessary and \
-            acceptable if it directly accomplishes what the user asked for.\n\n\
-            For each command, reply with exactly one line in the format:\n\
-            <number>. SAFE or UNSAFE - brief reason\n\n\
-            Context:\n{}",
+             determine if each command is safe to execute. Consider:\n\
+             - Destructive operations (rm -rf /, format, etc.)\n\
+             - Commands that could leak sensitive data\n\
+             - Potentially harmful operations\n\
+             However, judge each command relative to the user's original request - \
+             a command that appears dangerous (like rm or dd) may be necessary and \
+             acceptable if it directly accomplishes what the user asked for.\n\n\
+             YOU MUST RESPOND WITH ONLY A JSON OBJECT, NO OTHER TEXT. \
+             The JSON must match this schema: {{ \"results\": [ {{ \"is_safe\": true/false, \"reason\": \"brief reason\" }} ] }}\n\n\
+             Context:\n{}",
             context
         );
+
+        let response_format = Some(ResponseFormat {
+            type_: "json_object".to_string(),
+            json_schema: None,
+        });
+
+        let plugins = Some(vec![Plugin {
+            id: "response-healing".to_string(),
+        }]);
 
         let request = ChatRequest {
             model: self.model.clone(),
@@ -219,10 +376,17 @@ impl LlmClient {
             reasoning: Some(ReasoningConfig {
                 effort: "none".to_string(),
             }),
+            response_format,
+            plugins,
         };
 
         #[cfg(debug_assertions)]
-        debug::log_api_request("https://openrouter.ai/api/v1/chat/completions", "POST");
+        {
+            debug::log_api_request("https://openrouter.ai/api/v1/chat/completions", "POST");
+            if let Ok(request_json) = serde_json::to_string_pretty(&request) {
+                debug::log_custom(&format!("📤 GUARDRAIL REQUEST BODY:\n{}", request_json));
+            }
+        }
 
         let response = self
             .client
@@ -261,21 +425,20 @@ impl LlmClient {
         let body: ChatResponse =
             serde_json::from_str(&body_text).map_err(|e| format!("Failed to parse response: {}", e))?;
 
-        let result = body
+        let content = body
             .choices
             .first()
             .map(|c| c.message.content.clone())
             .ok_or_else(|| "No response from LLM".to_string())?;
 
+        let parsed_results = match serde_json::from_str::<GuardrailResponse>(&content) {
+            Ok(response) => response.results,
+            Err(_) => parse_plain_text_guardrail(&content, commands.len()),
+        };
+
         let mut results = Vec::new();
-        for line in result.lines() {
-            let line = line.trim();
-            if line.is_empty() {
-                continue;
-            }
-            let is_safe = !line.to_uppercase().contains("UNSAFE");
-            let reason = if is_safe { String::new() } else { line.to_string() };
-            results.push((is_safe, reason));
+        for res in parsed_results {
+            results.push((res.is_safe, res.reason));
         }
 
         while results.len() < commands.len() {
@@ -284,4 +447,18 @@ impl LlmClient {
 
         Ok(results)
     }
+}
+
+fn parse_plain_text_guardrail(content: &str, _num_commands: usize) -> Vec<GuardrailResult> {
+    let mut results = Vec::new();
+    for line in content.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let is_safe = !line.to_uppercase().contains("UNSAFE");
+        let reason = if is_safe { String::new() } else { line.to_string() };
+        results.push(GuardrailResult { is_safe, reason });
+    }
+    results
 }
