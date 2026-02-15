@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 pub struct Config {
     pub api_key: String,
     pub model: Option<String>,
+    pub reasoning_enabled: Option<bool>,
 }
 
 impl Config {
@@ -51,10 +52,15 @@ impl Config {
         self.model.clone().unwrap_or_else(|| "openai/gpt-4o-mini".to_string())
     }
 
+    pub fn reasoning_enabled(&self) -> bool {
+        self.reasoning_enabled.unwrap_or(true)
+    }
+
     pub fn template() -> String {
         r#"{
   "api_key": "sk-or-v1-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
-  "model": "openai/gpt-4o-mini"
+  "model": "openai/gpt-4o-mini",
+  "reasoning_enabled": true
 }"#
         .to_string()
     }

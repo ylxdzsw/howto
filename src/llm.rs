@@ -14,9 +14,16 @@ struct ChatMessage {
 }
 
 #[derive(Serialize)]
+struct ReasoningConfig {
+    effort: String,
+}
+
+#[derive(Serialize)]
 struct ChatRequest {
     model: String,
     messages: Vec<ChatMessage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reasoning: Option<ReasoningConfig>,
 }
 
 #[derive(Deserialize)]
@@ -38,6 +45,7 @@ pub struct LlmClient {
     client: Client,
     api_key: String,
     model: String,
+    reasoning_enabled: bool,
 }
 
 const MAX_CONTEXT_LEN: usize = 16384;
@@ -53,11 +61,13 @@ impl LlmClient {
             .map_err(|e| format!("Failed to create HTTP client: {}", e))?;
 
         let model = config.model();
+        let reasoning_enabled = config.reasoning_enabled();
 
         Ok(Self {
             client,
             api_key: config.api_key,
             model,
+            reasoning_enabled,
         })
     }
 
@@ -90,6 +100,14 @@ impl LlmClient {
             context, yolo_instruction
         );
 
+        let reasoning = if self.reasoning_enabled {
+            Some(ReasoningConfig {
+                effort: "low".to_string(),
+            })
+        } else {
+            None
+        };
+
         let request = ChatRequest {
             model: self.model.clone(),
             messages: vec![
@@ -102,6 +120,7 @@ impl LlmClient {
                     content: query.to_string(),
                 },
             ],
+            reasoning,
         };
 
         #[cfg(debug_assertions)]
@@ -112,6 +131,8 @@ impl LlmClient {
             .post("https://openrouter.ai/api/v1/chat/completions")
             .header("Authorization", format!("Bearer {}", self.api_key))
             .header("Content-Type", "application/json")
+            .header("HTTP-Referer", "https://github.com/ylxdzsw/howto")
+            .header("X-Title", "howto")
             .json(&request)
             .send()
             .map_err(|e| {
@@ -195,6 +216,9 @@ impl LlmClient {
                     ),
                 },
             ],
+            reasoning: Some(ReasoningConfig {
+                effort: "none".to_string(),
+            }),
         };
 
         #[cfg(debug_assertions)]
@@ -205,6 +229,8 @@ impl LlmClient {
             .post("https://openrouter.ai/api/v1/chat/completions")
             .header("Authorization", format!("Bearer {}", self.api_key))
             .header("Content-Type", "application/json")
+            .header("HTTP-Referer", "https://github.com/ylxdzsw/howto")
+            .header("X-Title", "howto")
             .json(&request)
             .send()
             .map_err(|e| {
