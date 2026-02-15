@@ -15,3 +15,7 @@ yansi = "1.0"
 strip = true
 lto = true
 codegen-units = 1
+
+[dev-dependencies]
+expectrl = "0.7"
+tempfile = "3.10"

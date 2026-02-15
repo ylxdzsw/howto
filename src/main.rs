@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 use std::env;
-use std::io::{self, Write};
 #[cfg(not(target_os = "windows"))]
 use std::os::unix::process::CommandExt;
 use std::process::Command;
@@ -11,6 +10,7 @@ mod cache;
 mod config;
 mod env_mod;
 mod llm;
+mod tui;
 
 #[cfg(debug_assertions)]
 mod debug;
@@ -113,105 +113,19 @@ fn run_howto(query: &str, guardrail: bool) -> Result<(), String> {
         (HashMap::new(), false)
     };
 
-    interactive_select(&warnings, &result.commands, guardrail_unavailable)
-}
-
-fn interactive_select(
-    warnings: &HashMap<usize, String>,
-    commands: &[llm::Command],
-    guardrail_unavailable: bool,
-) -> Result<(), String> {
-    use crossterm::event::{self, Event, KeyCode};
-    use crossterm::execute;
-    use crossterm::terminal::{Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen};
-
-    let mut selected = 0;
-
-    execute!(io::stdout(), EnterAlternateScreen).ok();
-
-    loop {
-        execute!(io::stdout(), Clear(ClearType::All)).ok();
-
-        if guardrail_unavailable {
-            writeln!(
-                io::stdout(),
-                "{}\n",
-                "⚠ WARNING: Guardrail not available - proceeding without safety checks"
-                    .yellow()
-                    .bold()
-            )
-            .ok();
+    match tui::interactive_select(&warnings, &result.commands, guardrail_unavailable) {
+        Ok(tui::SelectionResult::Execute(cmd)) => {
+            println!("\n{} {}", "Executing:".green().bold(), cmd.cyan().bold());
+            println!();
+            #[cfg(debug_assertions)]
+            debug::log_command(&cmd);
+            exec_command(&cmd);
         }
-
-        let header = "↑↓ to select, Enter to execute, Ctrl+C to abort";
-        writeln!(io::stdout(), "{}\n", header.yellow().bold()).ok();
-
-        for (i, cmd) in commands.iter().enumerate() {
-            let is_selected = i == selected;
-
-            let marker = if is_selected {
-                "▶".green().bold()
-            } else {
-                Paint::new(" ")
-            };
-
-            let command_display = if is_selected {
-                cmd.command.cyan().bold()
-            } else {
-                cmd.command.cyan()
-            };
-
-            writeln!(io::stdout(), "{} {}", marker, command_display).ok();
-
-            if !cmd.explanation.is_empty() {
-                writeln!(io::stdout(), "   {}", cmd.explanation.dim()).ok();
-            }
-
-            if let Some(warning) = warnings.get(&i) {
-                writeln!(io::stdout(), "   {} {}", "⚠".red().bold(), warning.red().bold()).ok();
-            }
-
-            writeln!(io::stdout()).ok();
+        Ok(tui::SelectionResult::Cancel) => {
+            return Ok(());
         }
-
-        if event::poll(std::time::Duration::from_millis(100)).unwrap_or(false)
-            && let Event::Key(key) = event::read().unwrap_or(Event::Resize(80, 24))
-        {
-            match key.code {
-                KeyCode::Up => {
-                    selected = selected.saturating_sub(1);
-                }
-                KeyCode::Down => {
-                    selected = (selected + 1).min(commands.len() - 1);
-                }
-                KeyCode::Enter => {
-                    let cmd = &commands[selected].command;
-                    if let Some(reason) = warnings.get(&selected) {
-                        execute!(io::stdout(), LeaveAlternateScreen).ok();
-                        eprintln!("\n{}", "========================================".red().bold());
-                        eprintln!("{}", "⚠ WARNING".red().bold());
-                        eprintln!("{}\n", "========================================".red().bold());
-                        eprintln!("{}", reason);
-                        eprintln!("\nProceed anyway? (y/n): ");
-                        let mut input = String::new();
-                        if io::stdin().read_line(&mut input).ok().is_none() || !input.trim().starts_with('y') {
-                            return Ok(());
-                        }
-                    } else {
-                        execute!(io::stdout(), LeaveAlternateScreen).ok();
-                    }
-                    println!("\n{} {}", "Executing:".green().bold(), cmd.cyan().bold());
-                    println!();
-                    #[cfg(debug_assertions)]
-                    debug::log_command(&cmd);
-                    exec_command(&cmd);
-                }
-                KeyCode::Char('c') if key.modifiers.contains(event::KeyModifiers::CONTROL) => {
-                    execute!(io::stdout(), LeaveAlternateScreen).ok();
-                    std::process::exit(0);
-                }
-                _ => {}
-            }
+        Err(e) => {
+            return Err(e);
         }
     }
 }
