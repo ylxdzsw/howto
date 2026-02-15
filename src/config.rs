@@ -9,6 +9,7 @@ pub struct Config {
     pub model: Option<String>,
     pub reasoning_enabled: Option<bool>,
     pub guardrail_reasoning_enabled: Option<bool>,
+    pub api_url: Option<String>,
 }
 
 impl Config {
@@ -61,12 +62,19 @@ impl Config {
         self.guardrail_reasoning_enabled.unwrap_or(false)
     }
 
+    pub fn api_url(&self) -> String {
+        self.api_url
+            .clone()
+            .unwrap_or_else(|| "https://openrouter.ai/api/v1/chat/completions".to_string())
+    }
+
     pub fn template() -> String {
         r#"{
   "api_key": "sk-or-v1-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
   "model": "openai/gpt-4o-mini",
   "reasoning_enabled": true,
-  "guardrail_reasoning_enabled": false
+  "guardrail_reasoning_enabled": false,
+  "api_url": "https://openrouter.ai/api/v1/chat/completions"
 }"#
         .to_string()
     }

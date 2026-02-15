@@ -92,6 +92,7 @@ pub struct LlmClient {
     model: String,
     reasoning_enabled: bool,
     guardrail_reasoning_enabled: bool,
+    base_url: String,
 }
 
 const MAX_CONTEXT_LEN: usize = 16384;
@@ -99,7 +100,10 @@ const MAX_CONTEXT_LEN: usize = 16384;
 impl LlmClient {
     pub fn new() -> Result<Self, String> {
         let config = Config::load()?;
+        Self::from_config(&config)
+    }
 
+    pub fn from_config(config: &Config) -> Result<Self, String> {
         let client = Client::builder()
             .timeout(Duration::from_secs(30))
             .connect_timeout(Duration::from_secs(10))
@@ -109,13 +113,15 @@ impl LlmClient {
         let model = config.model();
         let reasoning_enabled = config.reasoning_enabled();
         let guardrail_reasoning_enabled = config.guardrail_reasoning_enabled();
+        let base_url = config.api_url();
 
         Ok(Self {
             client,
-            api_key: config.api_key,
+            api_key: config.api_key.clone(),
             model,
             reasoning_enabled,
             guardrail_reasoning_enabled,
+            base_url,
         })
     }
 
@@ -184,7 +190,7 @@ impl LlmClient {
 
         #[cfg(debug_assertions)]
         {
-            debug::log_api_request("https://openrouter.ai/api/v1/chat/completions", "POST");
+            debug::log_api_request(&self.base_url, "POST");
             if let Ok(request_json) = serde_json::to_string_pretty(&request) {
                 debug::log_custom(&format!("📤 REQUEST BODY:\n{}", request_json));
             }
@@ -192,7 +198,7 @@ impl LlmClient {
 
         let response = self
             .client
-            .post("https://openrouter.ai/api/v1/chat/completions")
+            .post(&self.base_url)
             .header("Authorization", format!("Bearer {}", self.api_key))
             .header("Content-Type", "application/json")
             .header("HTTP-Referer", "https://github.com/ylxdzsw/howto")
@@ -391,7 +397,7 @@ impl LlmClient {
 
         #[cfg(debug_assertions)]
         {
-            debug::log_api_request("https://openrouter.ai/api/v1/chat/completions", "POST");
+            debug::log_api_request(&self.base_url, "POST");
             if let Ok(request_json) = serde_json::to_string_pretty(&request) {
                 debug::log_custom(&format!("📤 GUARDRAIL REQUEST BODY:\n{}", request_json));
             }
@@ -399,7 +405,7 @@ impl LlmClient {
 
         let response = self
             .client
-            .post("https://openrouter.ai/api/v1/chat/completions")
+            .post(&self.base_url)
             .header("Authorization", format!("Bearer {}", self.api_key))
             .header("Content-Type", "application/json")
             .header("HTTP-Referer", "https://github.com/ylxdzsw/howto")
