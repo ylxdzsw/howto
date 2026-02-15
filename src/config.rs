@@ -8,6 +8,7 @@ pub struct Config {
     pub api_key: String,
     pub model: Option<String>,
     pub reasoning_enabled: Option<bool>,
+    pub guardrail_reasoning_enabled: Option<bool>,
 }
 
 impl Config {
@@ -17,9 +18,9 @@ impl Config {
         if !config_path.exists() {
             return Err(format!(
                 "Config file not found.\n\n\
-                Please create: {}\n\n\
-                With content:\n{}\n\n\
-                Get your API key from https://openrouter.ai/settings",
+                 Please create: {}\n\n\
+                 With content:\n{}\n\n\
+                 Get your API key from https://openrouter.ai/settings",
                 config_path.display(),
                 Self::template()
             ));
@@ -30,9 +31,9 @@ impl Config {
         serde_json::from_str(&content).map_err(|e| {
             format!(
                 "Invalid config format.\n\n\
-                Please create: {}\n\n\
-                With content:\n{}\n\n\
-                Error: {}",
+                 Please create: {}\n\n\
+                 With content:\n{}\n\n\
+                 Error: {}",
                 config_path.display(),
                 Self::template(),
                 e
@@ -56,11 +57,16 @@ impl Config {
         self.reasoning_enabled.unwrap_or(true)
     }
 
+    pub fn guardrail_reasoning_enabled(&self) -> bool {
+        self.guardrail_reasoning_enabled.unwrap_or(false)
+    }
+
     pub fn template() -> String {
         r#"{
   "api_key": "sk-or-v1-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
   "model": "openai/gpt-4o-mini",
-  "reasoning_enabled": true
+  "reasoning_enabled": true,
+  "guardrail_reasoning_enabled": false
 }"#
         .to_string()
     }

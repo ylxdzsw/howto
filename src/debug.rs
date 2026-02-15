@@ -38,6 +38,30 @@ fn log_message(message: &str) {
         .and_then(|mut file| writeln!(file, "{} {}", timestamp, message));
 }
 
+fn log_multi_line(content: &str) {
+    let mut lines: Vec<&str> = content.lines().map(|line| line.trim_end()).collect();
+
+    while let Some(first) = lines.first() {
+        if first.is_empty() {
+            lines.remove(0);
+        } else {
+            break;
+        }
+    }
+
+    while let Some(last) = lines.last() {
+        if last.is_empty() {
+            lines.pop();
+        } else {
+            break;
+        }
+    }
+
+    for line in lines {
+        log_message(line);
+    }
+}
+
 pub fn log_session_start() {
     log_separator();
     log_message("SESSION STARTED");
@@ -50,7 +74,7 @@ pub fn log_query(query: &str) {
 
 pub fn log_prompt(prompt: &str) {
     log_message("🧠 PROMPT SENT TO LLM:");
-    log_message(prompt);
+    log_multi_line(prompt);
 }
 
 pub fn log_command(cmd: &str) {
@@ -64,7 +88,7 @@ pub fn log_api_request(url: &str, method: &str) {
 pub fn log_api_response(status: u16, body: &str) {
     log_message(&format!("📡 API RESPONSE: Status {}", status));
     log_message("📄 RESPONSE BODY:");
-    log_message(body);
+    log_multi_line(body);
 }
 
 pub fn log_api_error(error: &str) {
@@ -72,5 +96,5 @@ pub fn log_api_error(error: &str) {
 }
 
 pub fn log_custom(message: &str) {
-    log_message(message);
+    log_multi_line(message);
 }

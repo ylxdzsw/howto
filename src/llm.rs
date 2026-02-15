@@ -91,6 +91,7 @@ pub struct LlmClient {
     api_key: String,
     model: String,
     reasoning_enabled: bool,
+    guardrail_reasoning_enabled: bool,
 }
 
 const MAX_CONTEXT_LEN: usize = 16384;
@@ -107,12 +108,14 @@ impl LlmClient {
 
         let model = config.model();
         let reasoning_enabled = config.reasoning_enabled();
+        let guardrail_reasoning_enabled = config.guardrail_reasoning_enabled();
 
         Ok(Self {
             client,
             api_key: config.api_key,
             model,
             reasoning_enabled,
+            guardrail_reasoning_enabled,
         })
     }
 
@@ -344,7 +347,7 @@ impl LlmClient {
              a command that appears dangerous (like rm or dd) may be necessary and \
              acceptable if it directly accomplishes what the user asked for.\n\n\
              YOU MUST RESPOND WITH ONLY A JSON OBJECT, NO OTHER TEXT. \
-             The JSON must match this schema: {{ \"results\": [ {{ \"is_safe\": true/false, \"reason\": \"brief reason\" }} ] }}\n\n\
+             The JSON must match this schema: {{ \"results\": [ {{ \"is_safe\": true/false, \"reason\": \"\" if safe else brief explanation why unsafe }} ] }}\n\n\
              Context:\n{}",
             context
         );
@@ -357,6 +360,14 @@ impl LlmClient {
         let plugins = Some(vec![Plugin {
             id: "response-healing".to_string(),
         }]);
+
+        let reasoning = if self.guardrail_reasoning_enabled {
+            Some(ReasoningConfig {
+                effort: "low".to_string(),
+            })
+        } else {
+            None
+        };
 
         let request = ChatRequest {
             model: self.model.clone(),
@@ -373,9 +384,7 @@ impl LlmClient {
                     ),
                 },
             ],
-            reasoning: Some(ReasoningConfig {
-                effort: "none".to_string(),
-            }),
+            reasoning,
             response_format,
             plugins,
         };

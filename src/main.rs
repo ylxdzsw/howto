@@ -5,6 +5,8 @@ use std::io::{self, Write};
 use std::os::unix::process::CommandExt;
 use std::process::Command;
 
+use yansi::Paint;
+
 mod cache;
 mod config;
 mod env_mod;
@@ -84,41 +86,40 @@ fn run_howto(query: &str, guardrail: bool) -> Result<(), String> {
         return Err("No commands generated".to_string());
     }
 
-    let command_strings: Vec<String> = result
-        .commands
-        .iter()
-        .map(|cmd| format!("{}  # {}", cmd.command, cmd.explanation))
-        .collect();
-
-    let warnings: HashMap<usize, String> = if guardrail {
+    let (warnings, guardrail_unavailable) = if guardrail {
         let client = LlmClient::new()?;
         let extracted_commands: Vec<String> = result.commands.iter().map(|cmd| cmd.command.clone()).collect();
-        let guardrail_results = client
-            .guardrail(&context, &extracted_commands, query)
-            .unwrap_or_else(|_| vec![(true, String::new()); extracted_commands.len()]);
-        result
-            .commands
-            .iter()
-            .enumerate()
-            .filter_map(|(i, _)| {
-                if i < guardrail_results.len() && !guardrail_results[i].1.is_empty() {
-                    Some((i, guardrail_results[i].1.clone()))
-                } else {
-                    None
-                }
-            })
-            .collect()
+        let guardrail_results = client.guardrail(&context, &extracted_commands, query);
+
+        match guardrail_results {
+            Ok(results) => {
+                let warnings = result
+                    .commands
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, _)| {
+                        if i < results.len() && !results[i].0 {
+                            Some((i, results[i].1.clone()))
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+                (warnings, false)
+            }
+            Err(_) => (HashMap::new(), true),
+        }
     } else {
-        HashMap::new()
+        (HashMap::new(), false)
     };
 
-    interactive_select(&command_strings, &warnings, &result.commands)
+    interactive_select(&warnings, &result.commands, guardrail_unavailable)
 }
 
 fn interactive_select(
-    command_strings: &[String],
     warnings: &HashMap<usize, String>,
     commands: &[llm::Command],
+    guardrail_unavailable: bool,
 ) -> Result<(), String> {
     use crossterm::event::{self, Event, KeyCode};
     use crossterm::execute;
@@ -130,12 +131,47 @@ fn interactive_select(
 
     loop {
         execute!(io::stdout(), Clear(ClearType::All)).ok();
-        writeln!(io::stdout(), "↑↓ to select, Enter to execute, Ctrl+C to abort\n").ok();
 
-        for (i, cmd_str) in command_strings.iter().enumerate() {
-            let marker = if i == selected { "▶" } else { " " };
-            let warning = warnings.get(&i).map(|r| format!(" [⚠ {}]", r)).unwrap_or_default();
-            writeln!(io::stdout(), "{}{}{}", marker, cmd_str, warning).ok();
+        if guardrail_unavailable {
+            writeln!(
+                io::stdout(),
+                "{}\n",
+                "⚠ WARNING: Guardrail not available - proceeding without safety checks"
+                    .yellow()
+                    .bold()
+            )
+            .ok();
+        }
+
+        let header = "↑↓ to select, Enter to execute, Ctrl+C to abort";
+        writeln!(io::stdout(), "{}\n", header.yellow().bold()).ok();
+
+        for (i, cmd) in commands.iter().enumerate() {
+            let is_selected = i == selected;
+
+            let marker = if is_selected {
+                "▶".green().bold()
+            } else {
+                Paint::new(" ")
+            };
+
+            let command_display = if is_selected {
+                cmd.command.cyan().bold()
+            } else {
+                cmd.command.cyan()
+            };
+
+            writeln!(io::stdout(), "{} {}", marker, command_display).ok();
+
+            if !cmd.explanation.is_empty() {
+                writeln!(io::stdout(), "   {}", cmd.explanation.dim()).ok();
+            }
+
+            if let Some(warning) = warnings.get(&i) {
+                writeln!(io::stdout(), "   {} {}", "⚠".red().bold(), warning.red().bold()).ok();
+            }
+
+            writeln!(io::stdout()).ok();
         }
 
         if event::poll(std::time::Duration::from_millis(100)).unwrap_or(false)
@@ -146,21 +182,26 @@ fn interactive_select(
                     selected = selected.saturating_sub(1);
                 }
                 KeyCode::Down => {
-                    selected = (selected + 1).min(command_strings.len() - 1);
+                    selected = (selected + 1).min(commands.len() - 1);
                 }
                 KeyCode::Enter => {
                     let cmd = &commands[selected].command;
                     if let Some(reason) = warnings.get(&selected) {
-                        eprintln!("\n⚠ WARNING: {}\n", reason);
-                        eprintln!("Proceed anyway? (y/n): ");
+                        execute!(io::stdout(), LeaveAlternateScreen).ok();
+                        eprintln!("\n{}", "========================================".red().bold());
+                        eprintln!("{}", "⚠ WARNING".red().bold());
+                        eprintln!("{}\n", "========================================".red().bold());
+                        eprintln!("{}", reason);
+                        eprintln!("\nProceed anyway? (y/n): ");
                         let mut input = String::new();
                         if io::stdin().read_line(&mut input).ok().is_none() || !input.trim().starts_with('y') {
-                            execute!(io::stdout(), LeaveAlternateScreen).ok();
                             return Ok(());
                         }
+                    } else {
+                        execute!(io::stdout(), LeaveAlternateScreen).ok();
                     }
-                    execute!(io::stdout(), LeaveAlternateScreen).ok();
-                    println!("\nExecuting: {}\n", cmd);
+                    println!("\n{} {}", "Executing:".green().bold(), cmd.cyan().bold());
+                    println!();
                     #[cfg(debug_assertions)]
                     debug::log_command(&cmd);
                     exec_command(&cmd);
@@ -201,24 +242,22 @@ fn run_yolo(query: &str, guardrail: bool) -> Result<(), String> {
         .ok_or("No command generated")?;
 
     if guardrail {
-        println!("Running guardrail check...");
         let client = LlmClient::new()?;
         let guardrail_results = client.guardrail(&context, std::slice::from_ref(&command), query)?;
         let (is_safe, reason) = guardrail_results.first().cloned().unwrap_or((true, String::new()));
         if !is_safe {
             eprintln!();
-            eprintln!("========================================");
-            eprintln!("🚫 GUARDRAIL REJECTED");
-            eprintln!("========================================");
-            eprintln!();
-            eprintln!("Command: {}", command);
-            eprintln!("Reason: {}", reason);
+            eprintln!("{}", "========================================".red().bold());
+            eprintln!("{}", "🚫 GUARDRAIL REJECTED".red().bold());
+            eprintln!("{}\n", "========================================".red().bold());
+            eprintln!("{} {}", "Command:".yellow().bold(), command);
+            eprintln!("{} {}", "Reason:".yellow().bold(), reason);
             eprintln!();
             return Err("Guardrail check failed".to_string());
         }
-        println!("Guardrail: OK");
     }
 
-    println!("\nExecuting: {}\n", command);
+    println!("\n{} {}", "Executing:".green().bold(), command.cyan().bold());
+    println!();
     exec_command(&command);
 }
