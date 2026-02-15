@@ -80,7 +80,7 @@ impl LlmClient {
             "You are a shell command expert. Given the user's query and environment context, \
             provide up to 4 possible shell commands that accomplish the task. \
             Format each command on its own line starting with a number (1-4), \
-            followed by a brief explanation after a dash.\n\n\
+            followed by a brief explanation after \"  # \" (two spaces, hash, space).\n\n\
             Environment:\n{}\n\n\
             Provide commands that use only available programs. \
             Prefer simple, commonly used commands over obscure or complex ones. \
@@ -141,18 +141,31 @@ impl LlmClient {
             .ok_or_else(|| "No response from LLM".to_string())
     }
 
-    pub fn guardrail(&self, context: &str, command: &str, original_query: &str) -> Result<(bool, String), String> {
+    pub fn guardrail(
+        &self,
+        context: &str,
+        commands: &[String],
+        original_query: &str,
+    ) -> Result<Vec<(bool, String)>, String> {
+        let commands_list = commands
+            .iter()
+            .enumerate()
+            .map(|(i, cmd)| format!("{}. {}", i + 1, cmd))
+            .collect::<Vec<_>>()
+            .join("\n");
+
         let system_prompt = format!(
-            "You are a security checker. Given a shell command and its context, \
-            determine if it is safe to execute. Consider:\n\
+            "You are a security checker. Given multiple shell commands and their context, \
+            determine if each command is safe to execute. Consider:\n\
             - Destructive operations (rm -rf /, format, etc.)\n\
             - Commands that could leak sensitive data\n\
             - Potentially harmful operations\n\
-            However, judge a command relative to the user's original request - \
+            However, judge each command relative to the user's original request - \
             a command that appears dangerous (like rm or dd) may be necessary and \
-            acceptable if it directly accomplishes what the user asked for.\n\
-            Reply with ONLY 'SAFE' or 'UNSAFE' followed by a brief reason.\n\n\
-            Context: {}",
+            acceptable if it directly accomplishes what the user asked for.\n\n\
+            For each command, reply with exactly one line in the format:\n\
+            <number>. SAFE or UNSAFE - brief reason\n\n\
+            Context:\n{}",
             context
         );
 
@@ -166,8 +179,8 @@ impl LlmClient {
                 ChatMessage {
                     role: "user".to_string(),
                     content: format!(
-                        "Original user request: {}\n\nIs this command safe to run?\nCommand: {}",
-                        original_query, command
+                        "Original user request: {}\n\nCommands to check:\n{}",
+                        original_query, commands_list
                     ),
                 },
             ],
@@ -208,13 +221,21 @@ impl LlmClient {
             .map(|c| c.message.content.clone())
             .ok_or_else(|| "No response from LLM".to_string())?;
 
-        let is_safe = !result.to_uppercase().contains("UNSAFE");
-        let reason = if is_safe {
-            String::new()
-        } else {
-            result.trim().to_string()
-        };
+        let mut results = Vec::new();
+        for line in result.lines() {
+            let line = line.trim();
+            if line.is_empty() {
+                continue;
+            }
+            let is_safe = !line.to_uppercase().contains("UNSAFE");
+            let reason = if is_safe { String::new() } else { line.to_string() };
+            results.push((is_safe, reason));
+        }
 
-        Ok((is_safe, reason))
+        while results.len() < commands.len() {
+            results.push((true, String::new()));
+        }
+
+        Ok(results)
     }
 }

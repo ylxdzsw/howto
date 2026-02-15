@@ -80,16 +80,20 @@ fn run_howto(query: &str, guardrail: bool) -> Result<(), String> {
 
     let warnings: HashMap<usize, String> = if guardrail {
         let client = LlmClient::new()?;
+        let extracted_commands: Vec<String> = commands.iter().filter_map(|cmd| extract_command(cmd)).collect();
+        let guardrail_results = client
+            .guardrail(&context, &extracted_commands, query)
+            .unwrap_or_else(|_| vec![(true, String::new()); extracted_commands.len()]);
         commands
             .iter()
             .enumerate()
-            .filter_map(|(i, cmd)| {
-                extract_command(cmd).map(|c| {
-                    let (_, reason) = client.guardrail(&context, &c, query).unwrap_or((true, String::new()));
-                    (i, reason)
-                })
+            .filter_map(|(i, _)| {
+                if i < guardrail_results.len() && !guardrail_results[i].1.is_empty() {
+                    Some((i, guardrail_results[i].1.clone()))
+                } else {
+                    None
+                }
             })
-            .filter(|(_, reason)| !reason.is_empty())
             .collect()
     } else {
         HashMap::new()
@@ -156,9 +160,9 @@ fn interactive_select(commands: &[String], warnings: &HashMap<usize, String>) ->
 }
 
 fn extract_command(line: &str) -> Option<String> {
-    let parts: Vec<&str> = line.splitn(2, '-').collect();
+    let parts: Vec<&str> = line.splitn(2, "  # ").collect();
     if parts.len() == 2 {
-        Some(parts[1].trim().to_string())
+        Some(parts[0].splitn(2, '.').nth(1).unwrap_or(parts[0]).trim().to_string())
     } else {
         Some(line.split_whitespace().skip(1).collect::<Vec<_>>().join(" "))
     }
@@ -192,7 +196,8 @@ fn run_yolo(query: &str, guardrail: bool) -> Result<(), String> {
     if guardrail {
         println!("Running guardrail check...");
         let client = LlmClient::new()?;
-        let (is_safe, reason) = client.guardrail(&context, &command, query)?;
+        let guardrail_results = client.guardrail(&context, &[command.clone()], query)?;
+        let (is_safe, reason) = guardrail_results.first().cloned().unwrap_or((true, String::new()));
         if !is_safe {
             eprintln!();
             eprintln!("========================================");

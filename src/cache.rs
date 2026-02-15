@@ -181,6 +181,8 @@ impl CacheManager {
 
         let history_file = if shell.contains("zsh") {
             format!("{}/.zsh_history", home)
+        } else if shell.contains("fish") {
+            format!("{}/.local/share/fish/fish_history", home)
         } else {
             format!("{}/.bash_history", home)
         };
@@ -196,6 +198,8 @@ impl CacheManager {
 
         let history_file = if shell.contains("zsh") {
             format!("{}/.zsh_history", home)
+        } else if shell.contains("fish") {
+            format!("{}/.local/share/fish/fish_history", home)
         } else {
             format!("{}/.bash_history", home)
         };

@@ -8,7 +8,7 @@ const MAX_FILES_PER_DIR: usize = 500;
 const MAX_PROGRAMS: usize = 200;
 const MAX_HISTORY_LINES: usize = 50;
 const MAX_FILENAME_LEN: usize = 100;
-const MAX_HISTORY_LEN: usize = 500;
+const MAX_HISTORY_TOTAL_LEN: usize = 2000;
 const MAX_PWD_FILES: usize = 100;
 
 pub fn get_available_programs() -> HashSet<String> {
@@ -90,40 +90,43 @@ pub fn get_directory_files(dir: &str) -> Vec<(String, bool)> {
     files
 }
 
-pub fn get_history() -> Vec<String> {
-    let cache = CacheManager::new();
-    let history_key = match CacheManager::compute_history_key() {
-        Some(key) => key,
-        None => return Vec::new(),
+// We choose to include raw lines for robustness and simplicity. LLM should automatically understand it.
+pub fn get_history() -> (String, bool) {
+    let home = env::var("HOME").ok();
+    let shell = get_shell();
+
+    let history_path = if shell.contains("zsh") {
+        home.as_ref().map(|h| format!("{}/.zsh_history", h))
+    } else if shell.contains("fish") {
+        home.as_ref().map(|h| format!("{}/.local/share/fish/fish_history", h))
+    } else {
+        home.as_ref().map(|h| format!("{}/.bash_history", h))
     };
 
-    if let Some(commands) = cache.get_history(&history_key) {
-        return commands;
-    }
+    let mut history_lines = Vec::new();
 
-    let mut history = Vec::new();
-
-    let home = env::var("HOME").ok();
-
-    let history_paths = vec![
-        home.as_ref().map(|h| format!("{}/.bash_history", h)),
-        home.as_ref().map(|h| format!("{}/.zsh_history", h)),
-    ];
-
-    for path in history_paths.into_iter().flatten() {
-        if let Ok(content) = fs::read_to_string(&path) {
+    if let Some(path) = history_path {
+        if let Ok(bytes) = fs::read(&path) {
+            let content = String::from_utf8_lossy(&bytes);
             for line in content.lines().rev().take(MAX_HISTORY_LINES) {
                 let trimmed = line.trim();
-                if !trimmed.is_empty() && !trimmed.starts_with('#') {
-                    history.push(truncate_string(trimmed, MAX_HISTORY_LEN));
+                if !trimmed.is_empty() {
+                    history_lines.push(trimmed.to_string());
                 }
             }
-            break;
         }
     }
 
-    cache.set_history(&history_key, history.clone());
-    history
+    history_lines.reverse();
+
+    let history_str = history_lines.join("\n");
+    let truncated = history_str.len() > MAX_HISTORY_TOTAL_LEN;
+    let final_str = if truncated {
+        history_str[..MAX_HISTORY_TOTAL_LEN].to_string()
+    } else {
+        history_str
+    };
+    (final_str, truncated)
 }
 
 pub fn get_shell() -> String {
@@ -184,7 +187,7 @@ pub fn get_pwd_files() -> (String, Vec<String>) {
 
 pub fn build_context() -> String {
     let programs = get_available_programs();
-    let history = get_history();
+    let (history_str, truncated) = get_history();
     let shell = get_shell();
     let ostype = get_ostype();
     let (pwd, pwd_files) = get_pwd_files();
@@ -195,11 +198,15 @@ pub fn build_context() -> String {
         .cloned()
         .collect::<Vec<_>>()
         .join(", ");
-    let history_str = history.join("\n");
     let pwd_files_str = pwd_files.join(", ");
+    let history_header = if truncated {
+        "Last 2000 characters in history"
+    } else {
+        "Last 50 lines in history"
+    };
 
     format!(
-        "PWD: {}\nFiles in PWD: {}\nAvailable programs: {}\nOSTYPE: {}\nShell: {}\nRecent history:\n{}",
-        pwd, pwd_files_str, programs_str, ostype, shell, history_str
+        "=== Environment Context ===\nPWD: {}\nFiles in PWD: {}\nAvailable programs: {}\nOSTYPE: {}\nShell: {}\n=== {} ===\n{}",
+        pwd, pwd_files_str, programs_str, ostype, shell, history_header, history_str
     )
 }
