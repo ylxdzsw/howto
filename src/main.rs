@@ -121,12 +121,8 @@ fn run_howto(query: &str, guardrail: bool) -> Result<(), String> {
             debug::log_command(&cmd);
             exec_command(&cmd);
         }
-        Ok(tui::SelectionResult::Cancel) => {
-            return Ok(());
-        }
-        Err(e) => {
-            return Err(e);
-        }
+        Ok(tui::SelectionResult::Cancel) => Ok(()),
+        Err(e) => Err(e),
     }
 }
 

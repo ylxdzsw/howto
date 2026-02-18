@@ -17,13 +17,5 @@ lto = true
 codegen-units = 1
 
 [dev-dependencies]
-expectrl = "0.7"
 portable-pty = "0.9"
-
-[[bin]]
-name = "mock-llm-server"
-path = "examples/mock_server.rs"
-
-[[example]]
-name = "test_expectrl"
-path = "examples/test_expectrl.rs"
+serial_test = "3"

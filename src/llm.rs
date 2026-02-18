@@ -139,7 +139,7 @@ impl LlmClient {
         let yolo_instruction = if is_yolo_mode {
             "You MUST provide exactly 1 concrete shell command. Even if the task is unclear or requires clarification, do your best to interpret the intent and produce the most likely command the user wants. Never reject or ask for clarification - always output a command."
         } else {
-            "Provide between 2 and 4 possible shell commands. If the task is unclear, impossible, or requires additional information, still provide commands that attempt to address the user's intent as best as possible."
+            "Provide 2 to 4 possible shell commands. If the task is unclear, impossible, or requires additional information, still provide commands that attempt to address the user's intent as best as possible."
         };
 
         let system_prompt = format!(

@@ -3,7 +3,7 @@ use std::io::{self, Write};
 
 use crossterm::event::{self, Event, KeyCode, KeyModifiers};
 use crossterm::execute;
-use crossterm::terminal::{Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen};
+use crossterm::terminal::{Clear, ClearType};
 use yansi::Paint;
 
 use crate::llm::Command;
@@ -20,56 +20,45 @@ pub fn interactive_select(
 ) -> Result<SelectionResult, String> {
     let mut selected = 0;
 
-    execute!(io::stdout(), EnterAlternateScreen).map_err(|e| format!("Failed to enter alternate screen: {}", e))?;
-
-    let result = (|| -> Result<SelectionResult, String> {
+    (|| -> Result<SelectionResult, String> {
         loop {
             render(warnings, commands, guardrail_unavailable, selected)?;
 
             if event::poll(std::time::Duration::from_millis(100))
                 .map_err(|e| format!("Failed to poll events: {}", e))?
+                && let Event::Key(key) = event::read().map_err(|e| format!("Failed to read event: {}", e))?
             {
-                if let Event::Key(key) = event::read().map_err(|e| format!("Failed to read event: {}", e))? {
-                    match handle_key_event(key, selected, commands.len()) {
-                        KeyAction::Select(new_selected) => {
-                            selected = new_selected;
-                        }
-                        KeyAction::Execute => {
-                            let cmd = commands[selected].command.clone();
-                            execute!(io::stdout(), LeaveAlternateScreen)
-                                .map_err(|e| format!("Failed to leave alternate screen: {}", e))?;
-
-                            if let Some(reason) = warnings.get(&selected) {
-                                eprintln!("\n{}", "========================================".red().bold());
-                                eprintln!("{}", "⚠ WARNING".red().bold());
-                                eprintln!("{}\n", "========================================".red().bold());
-                                eprintln!("{}", reason);
-                                eprintln!("\nProceed anyway? (y/n): ");
-                                let mut input = String::new();
-                                if io::stdin().read_line(&mut input).ok().is_none() || !input.trim().starts_with('y') {
-                                    eprintln!("Aborted.");
-                                    return Ok(SelectionResult::Cancel);
-                                }
-                            }
-                            return Ok(SelectionResult::Execute(cmd));
-                        }
-                        KeyAction::Cancel => {
-                            execute!(io::stdout(), LeaveAlternateScreen)
-                                .map_err(|e| format!("Failed to leave alternate screen: {}", e))?;
-                            return Ok(SelectionResult::Cancel);
-                        }
-                        KeyAction::None => {}
+                match handle_key_event(key, selected, commands.len()) {
+                    KeyAction::Select(new_selected) => {
+                        selected = new_selected;
                     }
+                    KeyAction::Execute => {
+                        let cmd = commands[selected].command.clone();
+                        clear_and_restore_cursor()?;
+
+                        if let Some(reason) = warnings.get(&selected) {
+                            eprintln!("\n{}", "========================================".red().bold());
+                            eprintln!("{}", "⚠ WARNING".red().bold());
+                            eprintln!("{}\n", "========================================".red().bold());
+                            eprintln!("{}", reason);
+                            eprintln!("\nProceed anyway? (y/n): ");
+                            let mut input = String::new();
+                            if io::stdin().read_line(&mut input).ok().is_none() || !input.trim().starts_with('y') {
+                                eprintln!("Aborted.");
+                                return Ok(SelectionResult::Cancel);
+                            }
+                        }
+                        return Ok(SelectionResult::Execute(cmd));
+                    }
+                    KeyAction::Cancel => {
+                        clear_and_restore_cursor()?;
+                        return Ok(SelectionResult::Cancel);
+                    }
+                    KeyAction::None => {}
                 }
             }
         }
-    })();
-
-    if result.is_err() {
-        let _ = execute!(io::stdout(), LeaveAlternateScreen);
-    }
-
-    result
+    })()
 }
 
 pub enum KeyAction {
@@ -96,13 +85,18 @@ pub fn handle_key_event(key: crossterm::event::KeyEvent, current_selected: usize
     }
 }
 
+fn clear_and_restore_cursor() -> Result<(), String> {
+    execute!(io::stdout(), Clear(ClearType::FromCursorDown)).map_err(|e| format!("Failed to clear screen: {}", e))?;
+    Ok(())
+}
+
 fn render(
     warnings: &HashMap<usize, String>,
     commands: &[Command],
     guardrail_unavailable: bool,
     selected: usize,
 ) -> Result<(), String> {
-    execute!(io::stdout(), Clear(ClearType::All)).map_err(|e| format!("Failed to clear screen: {}", e))?;
+    execute!(io::stdout(), Clear(ClearType::FromCursorDown)).map_err(|e| format!("Failed to clear screen: {}", e))?;
 
     if guardrail_unavailable {
         writeln!(
