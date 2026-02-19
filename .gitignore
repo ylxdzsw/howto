@@ -1,3 +1,5 @@
 target/
 *.lock
 howto-debug.log
+.pkgbuild/*
+!.pkgbuild/PKGBUILD

@@ -1,0 +1,31 @@
+---
+source: tests/tui_test.rs
+expression: snap4
+---
+width: 80
+height: 24
+lines:
+  - drwx------  5 ylxdzsw ylxdzsw    4096 Mar 15  2025 .local
+  - drwxr-xr-x  3 ylxdzsw ylxdzsw    4096 Jul 17  2024 Music
+  - drwx------  4 ylxdzsw ylxdzsw    4096 Dec 17  2020 .nv
+  - drwxr-xr-x  2 ylxdzsw ylxdzsw    4096 Jul 23  2025 .ollama
+  - drwxr-xr-x  3 ylxdzsw ylxdzsw    4096 May 17  2023 Pictures
+  - drwx------  3 ylxdzsw ylxdzsw    4096 Aug  8  2020 .pki
+  - "drwxr-xr-x 45 ylxdzsw ylxdzsw    4096 Feb 14 16:46 Projects"
+  - drwxr-xr-x  2 ylxdzsw ylxdzsw    4096 Aug  8  2019 Public
+  - "-rw-------  1 ylxdzsw ylxdzsw   78296 Feb 18 15:35 .python_history"
+  - "-rw-r--r--  1 ylxdzsw ylxdzsw     107 Dec  8  2020 .pythonrc"
+  - drwxr-xr-x  6 ylxdzsw ylxdzsw    4096 Oct 18  2021 .rustup
+  - "-rw-------  1 ylxdzsw ylxdzsw     550 Oct 13  2024 .scryer_history"
+  - "-rw-------  1 ylxdzsw ylxdzsw   10922 Apr 27  2023 .sqlite_history"
+  - "drwx------  2 ylxdzsw ylxdzsw    4096 Feb 19 11:53 .ssh"
+  - drwxr-xr-x  2 ylxdzsw ylxdzsw    4096 Aug  8  2019 Templates
+  - drwxr-xr-t  3 ylxdzsw ylxdzsw    4096 Jan 21  2024 .texlive
+  - drwxr-xr-x  2 ylxdzsw ylxdzsw    4096 Aug  9  2020 Videos
+  - drwxr-xr-x  2 ylxdzsw ylxdzsw    4096 Nov 28  2023 .vim
+  - "-rw-------  1 ylxdzsw ylxdzsw   28547 Feb 18 15:09 .viminfo"
+  - lrwxrwxrwx  1 ylxdzsw ylxdzsw      25 Jan 17  2023 .vscode -> /home/ylxdzsw/.vscode-oss
+  - drwxr-xr-x  3 ylxdzsw ylxdzsw    4096 Aug  8  2020 .vscode-oss
+  - "-rw-r--r--  1 ylxdzsw ylxdzsw   49159 Feb 17 16:32 .zcompdump"
+  - "-rw-------  1 ylxdzsw ylxdzsw 1437830 Feb 18 23:38 .zsh_history"
+  - "-rw-r--r--  1 ylxdzsw ylxdzsw    3424 Feb 14 16:58 .zshrc"

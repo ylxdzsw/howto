@@ -1,0 +1,20 @@
+---
+source: tests/tui_test.rs
+expression: snapshot
+---
+width: 80
+height: 24
+lines:
+  - ""
+  - "↑↓ to select, Enter to execute, Ctrl+C to abort, Esc to cancel"
+  - ""
+  - ""
+  - "▶ docker run --rm -it -v $(pwd):/app -w /app node:18 bash -c 'npm install && npm run build && npm test'"
+  - ""
+  - "   Run docker with npm build"
+  - ""
+  - ""
+  - "  kubectl apply -f deployment.yaml -n production --context=prod-cluster"
+  - ""
+  - "   Apply k8s deployment"
+  - ""

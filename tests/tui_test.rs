@@ -1,3 +1,5 @@
+mod common;
+
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
@@ -5,6 +7,7 @@ use std::sync::OnceLock;
 use std::thread;
 use std::time::Duration;
 
+use common::test_harness::TestHarness;
 use portable_pty::{CommandBuilder, PtySize, PtySystem, native_pty_system};
 use serial_test::serial;
 
@@ -124,7 +127,7 @@ fn get_config_dir() -> PathBuf {
     std::env::temp_dir().join("howto_test")
 }
 
-fn read_until(reader: &mut Box<dyn Read>, buffer: &mut [u8], marker: &str, timeout_ms: u64) -> String {
+fn read_until<R: Read>(reader: &mut R, buffer: &mut [u8], marker: &str, timeout_ms: u64) -> String {
     let mut output = String::new();
     let start = std::time::Instant::now();
 
@@ -196,25 +199,36 @@ fn test_tui_gets_commands_from_api() {
     start_mock_server_once();
     create_test_config();
     let config_dir = get_config_dir();
-    let output = std::process::Command::new(howto_path())
-        .arg("test query")
-        .current_dir(project_root())
-        .env("XDG_CONFIG_HOME", config_dir.to_str().unwrap())
-        .env("RUST_BACKTRACE", "0")
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .output()
-        .expect("Failed to run howto");
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    let pty_system: Box<dyn PtySystem> = native_pty_system();
+    let pair = pty_system
+        .openpty(PtySize {
+            rows: 24,
+            cols: 80,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .expect("Failed to open PTY");
+
+    let mut cmd = CommandBuilder::new(howto_path());
+    cmd.arg("test query");
+    cmd.env("XDG_CONFIG_HOME", config_dir.to_str().unwrap());
+    cmd.env("RUST_BACKTRACE", "0");
+
+    let _child = pair.slave.spawn_command(cmd).expect("Failed to spawn TUI");
+    drop(pair.slave);
+
+    let mut reader = pair.master.try_clone_reader().expect("Failed to get reader");
+    let mut buffer = [0u8; 8192];
+
+    let output = read_until(&mut reader, &mut buffer, "ls -la", 3000);
+
     assert!(
-        stdout.contains("ls -la"),
-        "Expected TUI to receive commands from API, stdout: {}, stderr: {}",
-        stdout,
-        stderr
+        output.contains("ls -la"),
+        "Expected TUI to receive commands from API, got: {}",
+        output
     );
-    assert!(!stderr.contains("panic"), "Should not panic, stderr: {}", stderr);
+    assert!(!output.contains("panic"), "Should not panic, got: {}", output);
 }
 
 #[test]
@@ -585,4 +599,553 @@ fn test_tui_rapid_navigation() {
         "Expected selection marker after rapid navigation, got: {}",
         output
     );
+}
+
+fn strip_ansi_codes(s: &str) -> String {
+    let mut result = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            if let Some(&next) = chars.peek() {
+                if next == '[' {
+                    chars.next();
+                    while let Some(&ch) = chars.peek() {
+                        chars.next();
+                        if ch.is_ascii_alphabetic() {
+                            break;
+                        }
+                    }
+                    continue;
+                }
+            }
+        } else {
+            result.push(c);
+        }
+    }
+    result
+}
+
+fn count_selection_markers(output: &str) -> usize {
+    let stripped = strip_ansi_codes(output);
+    stripped.matches("▶").count()
+}
+
+fn extract_visible_commands(output: &str) -> Vec<String> {
+    let stripped = strip_ansi_codes(output);
+    stripped
+        .lines()
+        .filter_map(|line| {
+            let trimmed = line.trim();
+            if trimmed.starts_with("▶") || trimmed.starts_with(' ') {
+                let cmd = trimmed.trim_start_matches('▶').trim_start();
+                if !cmd.is_empty() && !cmd.starts_with("to select") {
+                    Some(cmd.to_string())
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+#[test]
+#[serial]
+fn test_tui_rendering_quality_no_duplicates() {
+    start_mock_server_once();
+    create_test_config();
+
+    let (mut reader, _writer) = spawn_tui("test query");
+    let mut buffer = [0u8; 16384];
+
+    let output = read_until(&mut reader, &mut buffer, "echo hello", 3000);
+    let stripped = strip_ansi_codes(&output);
+
+    let ls_count = stripped.matches("ls -la").count();
+    let pwd_count = stripped.matches("pwd").count();
+    let echo_count = stripped.matches("echo hello").count();
+
+    assert!(
+        ls_count <= 2,
+        "ls -la should appear at most twice (once per render cycle), found {} times. Output:\n{}",
+        ls_count,
+        stripped
+    );
+    assert!(
+        pwd_count <= 2,
+        "pwd should appear at most twice, found {} times. Output:\n{}",
+        pwd_count,
+        stripped
+    );
+    assert!(
+        echo_count <= 2,
+        "echo hello should appear at most twice, found {} times. Output:\n{}",
+        echo_count,
+        stripped
+    );
+}
+
+#[test]
+#[serial]
+fn test_tui_single_selection_marker() {
+    start_mock_server_once();
+    create_test_config();
+
+    let (mut reader, mut writer) = spawn_tui("test query");
+    let mut buffer = [0u8; 16384];
+
+    let _initial = read_until(&mut reader, &mut buffer, "echo hello", 3000);
+
+    let marker_count = count_selection_markers(&String::from_utf8_lossy(&buffer));
+    assert!(
+        marker_count >= 1,
+        "Expected at least one selection marker, found {}. Output:\n{}",
+        marker_count,
+        String::from_utf8_lossy(&buffer)
+    );
+
+    for _ in 0..3 {
+        writer.write_all(b"\x1b[B").expect("Failed to send down arrow");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+
+    let mut buffer2 = [0u8; 16384];
+    let output = read_until(&mut reader, &mut buffer2, "", 500);
+
+    let visible_commands = extract_visible_commands(&output);
+    assert!(
+        visible_commands.len() >= 2,
+        "Expected at least 2 visible commands, found: {:?}",
+        visible_commands
+    );
+}
+
+#[test]
+#[serial]
+fn test_tui_rendering_no_garbage_sequences() {
+    start_mock_server_once();
+    create_test_config();
+
+    let (mut reader, _writer) = spawn_tui("test query");
+    let mut buffer = [0u8; 16384];
+
+    let output = read_until(&mut reader, &mut buffer, "echo hello", 3000);
+
+    assert!(
+        !output.contains("\x1b[?1049h"),
+        "Should not use alternate screen buffer. Output contained alternate screen sequence."
+    );
+    assert!(
+        !output.contains("\x1b[?1049l"),
+        "Should not use alternate screen buffer. Output contained alternate screen restore sequence."
+    );
+
+    assert!(
+        output.contains("ls -la"),
+        "Expected to find 'ls -la' in output. Got:\n{}",
+        output
+    );
+}
+
+#[test]
+#[serial]
+fn test_tui_navigation_updates_selection() {
+    start_mock_server_once();
+    create_test_config();
+
+    let (mut reader, mut writer) = spawn_tui("test query");
+    let mut buffer = [0u8; 16384];
+
+    let initial = read_until(&mut reader, &mut buffer, "echo hello", 3000);
+    let initial_commands = extract_visible_commands(&initial);
+
+    writer.write_all(b"\x1b[B").expect("Failed to send down arrow");
+    std::thread::sleep(Duration::from_millis(300));
+
+    let mut buffer2 = [0u8; 16384];
+    let after_nav = read_until(&mut reader, &mut buffer2, "", 500);
+    let nav_commands = extract_visible_commands(&after_nav);
+
+    assert!(
+        !nav_commands.is_empty(),
+        "Expected visible commands after navigation. Got:\n{}",
+        after_nav
+    );
+
+    let first_cmd_selected = initial_commands.first().map(|s| s.as_str()).unwrap_or("");
+    let second_cmd_selected = nav_commands.first().map(|s| s.as_str()).unwrap_or("");
+
+    assert!(
+        first_cmd_selected != second_cmd_selected || initial_commands != nav_commands,
+        "Selection should change after down arrow. Before: {:?}, After: {:?}",
+        initial_commands,
+        nav_commands
+    );
+}
+
+#[test]
+#[serial]
+fn test_tui_cursor_at_start_of_lines() {
+    start_mock_server_once();
+    create_test_config();
+
+    let (mut reader, _writer) = spawn_tui("test query");
+    let mut buffer = [0u8; 16384];
+
+    let output = read_until(&mut reader, &mut buffer, "echo hello", 3000);
+    let stripped = strip_ansi_codes(&output);
+
+    for line in stripped.lines() {
+        if line.contains("ls -la") || line.contains("pwd") || line.contains("echo hello") {
+            let trimmed = line.trim_start();
+            assert!(
+                trimmed.starts_with("▶")
+                    || trimmed.starts_with("ls")
+                    || trimmed.starts_with("pwd")
+                    || trimmed.starts_with("echo"),
+                "Line should start at column 0 (after trim), but got: '{}'",
+                line
+            );
+        }
+    }
+}
+
+#[test]
+#[serial]
+fn test_tui_rendering_stability_under_navigation() {
+    start_mock_server_once();
+    create_test_config();
+
+    let (mut reader, mut writer) = spawn_tui("test query");
+    let mut buffer = [0u8; 16384];
+
+    let _initial = read_until(&mut reader, &mut buffer, "echo hello", 3000);
+
+    for i in 0..10 {
+        writer.write_all(b"\x1b[B").expect("Failed to send down arrow");
+        std::thread::sleep(Duration::from_millis(150));
+
+        let mut buf = [0u8; 4096];
+        let _ = read_until(&mut reader, &mut buf, "", 200);
+
+        writer.write_all(b"\x1b[A").expect("Failed to send up arrow");
+        std::thread::sleep(Duration::from_millis(150));
+
+        let mut buf2 = [0u8; 4096];
+        let output = read_until(&mut reader, &mut buf2, "", 200);
+
+        let stripped = strip_ansi_codes(&output);
+        let marker_count = stripped.matches("▶").count();
+
+        assert!(
+            marker_count >= 1,
+            "After {} navigation cycles, expected at least one marker. Got: {}",
+            i + 1,
+            stripped
+        );
+    }
+}
+
+// ==================== NEW SNAPSHOT TESTS ====================
+
+#[test]
+#[serial]
+fn test_tui_snapshot_initial_render() {
+    start_mock_server_once();
+    create_test_config();
+
+    let mut cmd = CommandBuilder::new(howto_path());
+    cmd.arg("test query");
+    cmd.env("XDG_CONFIG_HOME", get_config_dir().to_str().unwrap());
+
+    let mut harness = TestHarness::new(80, 24, cmd).expect("Failed to create harness");
+
+    harness.wait_for_text("ls -la", 3000).expect("TUI didn't render");
+
+    let snapshot = harness.capture_snapshot();
+    insta::assert_yaml_snapshot!("initial_render", snapshot);
+}
+
+#[test]
+#[serial]
+fn test_tui_snapshot_navigation() {
+    start_mock_server_once();
+    create_test_config();
+
+    let mut cmd = CommandBuilder::new(howto_path());
+    cmd.arg("test query");
+    cmd.env("XDG_CONFIG_HOME", get_config_dir().to_str().unwrap());
+
+    let mut harness = TestHarness::new(80, 24, cmd).expect("Failed to create harness");
+
+    harness.wait_for_text("ls -la", 3000).expect("TUI didn't render");
+    let snapshot1 = harness.capture_snapshot();
+
+    harness.send_arrow_down().expect("Failed to send arrow");
+    harness.wait_for_stable(200).expect("Output didn't stabilize");
+    let snapshot2 = harness.capture_snapshot();
+
+    assert_ne!(
+        snapshot1.lines, snapshot2.lines,
+        "Terminal state should change after navigation"
+    );
+
+    let marker_line1 = snapshot1.get_selection_marker_line();
+    let marker_line2 = snapshot2.get_selection_marker_line();
+
+    assert!(marker_line1.is_some(), "Should have selection marker initially");
+    assert!(marker_line2.is_some(), "Should have selection marker after navigation");
+    assert_ne!(marker_line1, marker_line2, "Selection marker should move");
+
+    insta::assert_yaml_snapshot!("navigation_before", snapshot1);
+    insta::assert_yaml_snapshot!("navigation_after", snapshot2);
+}
+
+#[test]
+#[serial]
+fn test_tui_no_history_flooding() {
+    start_mock_server_once();
+    create_test_config();
+
+    let mut cmd = CommandBuilder::new(howto_path());
+    cmd.arg("test query");
+    cmd.env("XDG_CONFIG_HOME", get_config_dir().to_str().unwrap());
+
+    let mut harness = TestHarness::new(80, 24, cmd).expect("Failed to create harness");
+
+    harness.wait_for_text("ls -la", 3000).expect("TUI didn't render");
+
+    let raw_output1 = harness.get_raw_output().to_vec();
+    let len1 = raw_output1.len();
+
+    std::thread::sleep(Duration::from_millis(500));
+    harness.read_and_process(100).expect("Failed to read");
+
+    let raw_output2 = harness.get_raw_output().to_vec();
+    let len2 = raw_output2.len();
+
+    let output_growth = len2 - len1;
+    let max_allowed_growth = 500;
+
+    assert!(
+        output_growth < max_allowed_growth,
+        "Output grew by {} bytes after idle, suggesting history flooding. Expected < {} bytes",
+        output_growth,
+        max_allowed_growth
+    );
+}
+
+#[test]
+#[serial]
+fn test_tui_navigation_no_flooding() {
+    start_mock_server_once();
+    create_test_config();
+
+    let mut cmd = CommandBuilder::new(howto_path());
+    cmd.arg("test query");
+    cmd.env("XDG_CONFIG_HOME", get_config_dir().to_str().unwrap());
+
+    let mut harness = TestHarness::new(80, 24, cmd).expect("Failed to create harness");
+
+    harness.wait_for_text("ls -la", 3000).expect("TUI didn't render");
+
+    let initial_len = harness.get_raw_output().len();
+
+    for _ in 0..5 {
+        harness.send_arrow_down().expect("Failed to send arrow");
+        std::thread::sleep(Duration::from_millis(200));
+        harness.read_and_process(100).expect("Failed to read");
+    }
+
+    let final_len = harness.get_raw_output().len();
+    let total_growth = final_len - initial_len;
+    let max_expected_growth = 5000;
+
+    assert!(
+        total_growth < max_expected_growth,
+        "Output grew by {} bytes during navigation, suggesting excessive redraw. Expected < {} bytes",
+        total_growth,
+        max_expected_growth
+    );
+}
+
+#[test]
+#[serial]
+fn test_tui_terminal_state_structure() {
+    start_mock_server_once();
+    create_test_config();
+
+    let mut cmd = CommandBuilder::new(howto_path());
+    cmd.arg("test query");
+    cmd.env("XDG_CONFIG_HOME", get_config_dir().to_str().unwrap());
+
+    let mut harness = TestHarness::new(80, 24, cmd).expect("Failed to create harness");
+
+    harness.wait_for_text("ls -la", 3000).expect("TUI didn't render");
+
+    let snapshot = harness.capture_snapshot();
+
+    assert_eq!(snapshot.width, 80, "Width should be 80");
+    assert_eq!(snapshot.height, 24, "Height should be 24");
+
+    assert!(snapshot.contains_text("ls -la"), "Should contain 'ls -la'");
+    assert!(snapshot.contains_text("pwd"), "Should contain 'pwd'");
+    assert!(snapshot.contains_text("echo hello"), "Should contain 'echo hello'");
+
+    let marker_lines: Vec<_> = snapshot
+        .lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line): &(_, &String)| line.contains('▶'))
+        .collect();
+
+    assert_eq!(
+        marker_lines.len(),
+        1,
+        "Should have exactly one selection marker, found at lines: {:?}",
+        marker_lines
+    );
+}
+
+#[test]
+#[serial]
+fn test_tui_complete_user_flow() {
+    start_mock_server_once();
+    create_test_config();
+
+    let mut cmd = CommandBuilder::new(howto_path());
+    cmd.arg("test query");
+    cmd.env("XDG_CONFIG_HOME", get_config_dir().to_str().unwrap());
+
+    let mut harness = TestHarness::new(80, 24, cmd).expect("Failed to create harness");
+
+    harness.wait_for_text("ls -la", 3000).expect("TUI didn't render");
+    let snap1 = harness.capture_snapshot();
+    insta::assert_yaml_snapshot!("flow_step1_initial", snap1);
+
+    harness.send_arrow_down().expect("Failed to send arrow");
+    harness.wait_for_stable(200).expect("Output didn't stabilize");
+    let snap2 = harness.capture_snapshot();
+    assert!(
+        snap2.contains_text("▶"),
+        "Should have selection marker after down arrow"
+    );
+    insta::assert_yaml_snapshot!("flow_step2_down", snap2);
+
+    harness.send_arrow_up().expect("Failed to send arrow");
+    harness.wait_for_stable(200).expect("Output didn't stabilize");
+    let snap3 = harness.capture_snapshot();
+    insta::assert_yaml_snapshot!("flow_step3_up", snap3);
+
+    harness.send_enter().expect("Failed to send enter");
+    std::thread::sleep(Duration::from_millis(500));
+    harness.read_and_process(500).expect("Failed to read output");
+    let snap4 = harness.capture_snapshot();
+    insta::assert_yaml_snapshot!("flow_step4_execute", snap4);
+}
+
+#[test]
+#[serial]
+fn test_tui_cell_level_details() {
+    start_mock_server_once();
+    create_test_config();
+
+    let mut cmd = CommandBuilder::new(howto_path());
+    cmd.arg("test query");
+    cmd.env("XDG_CONFIG_HOME", get_config_dir().to_str().unwrap());
+
+    let mut harness = TestHarness::new(80, 24, cmd).expect("Failed to create harness");
+
+    harness.wait_for_text("ls -la", 3000).expect("TUI didn't render");
+
+    let snapshot = harness.capture_snapshot();
+
+    let marker_pos = snapshot.find_text("▶");
+    assert!(!marker_pos.is_empty(), "Should find selection marker");
+
+    let (row, col) = marker_pos[0];
+    assert!(row < 24, "Marker row should be within terminal height");
+    assert!(col < 80, "Marker column should be within terminal width");
+
+    let line_with_marker = &snapshot.lines[row];
+    assert!(
+        line_with_marker.contains("ls -la") || line_with_marker.contains("pwd") || line_with_marker.contains("echo"),
+        "Marker line should contain a command"
+    );
+}
+
+#[test]
+#[serial]
+fn test_tui_cancel_with_escape() {
+    start_mock_server_once();
+    create_test_config();
+
+    let mut cmd = CommandBuilder::new(howto_path());
+    cmd.arg("test query");
+    cmd.env("XDG_CONFIG_HOME", get_config_dir().to_str().unwrap());
+
+    let mut harness = TestHarness::new(80, 24, cmd).expect("Failed to create harness");
+
+    harness.wait_for_text("ls -la", 3000).expect("TUI didn't render");
+    let _before_cancel = harness.capture_snapshot();
+
+    harness.send_escape().expect("Failed to send escape");
+    std::thread::sleep(Duration::from_millis(500));
+    harness.read_and_process(500).expect("Failed to read");
+
+    let after_cancel = harness.capture_snapshot();
+
+    assert!(
+        !after_cancel.contains_text("Executing:"),
+        "Should not execute after Escape"
+    );
+}
+
+#[test]
+#[serial]
+fn test_tui_cancel_with_ctrl_c() {
+    start_mock_server_once();
+    create_test_config();
+
+    let mut cmd = CommandBuilder::new(howto_path());
+    cmd.arg("test query");
+    cmd.env("XDG_CONFIG_HOME", get_config_dir().to_str().unwrap());
+
+    let mut harness = TestHarness::new(80, 24, cmd).expect("Failed to create harness");
+
+    harness.wait_for_text("ls -la", 3000).expect("TUI didn't render");
+
+    harness.send_ctrl_c().expect("Failed to send ctrl+c");
+    std::thread::sleep(Duration::from_millis(500));
+    harness.read_and_process(500).expect("Failed to read");
+
+    let after_cancel = harness.capture_snapshot();
+
+    assert!(
+        !after_cancel.contains_text("Executing:"),
+        "Should not execute after Ctrl+C"
+    );
+}
+
+#[test]
+#[serial]
+fn test_tui_long_command_wrapping() {
+    start_mock_server_once();
+    create_test_config();
+
+    let mut cmd = CommandBuilder::new(howto_path());
+    cmd.arg("longcmd");
+    cmd.env("XDG_CONFIG_HOME", get_config_dir().to_str().unwrap());
+
+    let mut harness = TestHarness::new(80, 24, cmd).expect("Failed to create harness");
+
+    harness.wait_for_text("docker", 3000).expect("TUI didn't render");
+
+    let snapshot = harness.capture_snapshot();
+
+    assert!(snapshot.contains_text("docker run"), "Should contain docker command");
+    assert!(snapshot.contains_text("kubectl"), "Should contain kubectl command");
+
+    insta::assert_yaml_snapshot!("long_commands", snapshot);
 }

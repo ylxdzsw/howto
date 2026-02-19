@@ -1,0 +1,40 @@
+# Maintainer: ylxdzsw <ylxdzsw@gmail.com>
+#
+# Build from local source (parent directory)
+# Run: cd .pkgbuild && makepkg
+
+pkgname=howto
+pkgver() {
+    grep -m1 '^version = "' "$startdir/../Cargo.toml" | cut -d'"' -f2
+}
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="AI-powered shell command assistant with interactive TUI"
+arch=('x86_64')
+url="https://github.com/ylxdzsw/howto"
+license=('MIT')
+depends=('gcc-libs' 'openssl')
+makedepends=('rust' 'cargo')
+source=()
+sha256sums=()
+
+prepare() {
+    mkdir -p "$pkgname-$pkgver"
+    cp -r "$startdir/.."/* "$pkgname-$pkgver/"
+    cp -r "$startdir/../.git" "$pkgname-$pkgver/" 2>/dev/null || true
+    cd "$pkgname-$pkgver"
+    cargo fetch --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+    cd "$pkgname-$pkgver"
+    cargo build --release
+}
+
+package() {
+    cd "$pkgname-$pkgver"
+    install -Dm755 "target/release/$pkgname" "$pkgdir/usr/bin/$pkgname"
+
+    cd "$pkgdir/usr/bin"
+    ln -s "$pkgname" "yolo"
+}

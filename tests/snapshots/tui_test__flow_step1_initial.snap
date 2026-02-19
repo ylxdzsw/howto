@@ -1,0 +1,25 @@
+---
+source: tests/tui_test.rs
+expression: snap1
+---
+width: 80
+height: 24
+lines:
+  - ""
+  - "↑↓ to select, Enter to execute, Ctrl+C to abort, Esc to cancel"
+  - ""
+  - ""
+  - ▶ ls -la
+  - ""
+  - "   List all files with details"
+  - ""
+  - ""
+  - "  pwd"
+  - ""
+  - "   Print working directory"
+  - ""
+  - ""
+  - "  echo hello"
+  - ""
+  - "   Print hello"
+  - ""
