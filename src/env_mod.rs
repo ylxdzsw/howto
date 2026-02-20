@@ -173,13 +173,13 @@ pub fn build_context() -> String {
         .join(", ");
     let pwd_files_str = pwd_files.join(", ");
     let history_header = if truncated {
-        "Last 2000 characters in history"
+        "History (last 2KB)"
     } else {
-        "Last 50 lines in history"
+        "History (last 50 lines)"
     };
 
     format!(
-        "=== Environment Context ===\nPWD: {}\nFiles in PWD: {}\nAvailable programs: {}\nOSTYPE: {}\nShell: {}\n=== {} ===\n{}",
+        "=== Context ===\nPWD: {}\nFiles in PWD: {}\nAvailable programs: {}\nOS: {}\nShell: {}\n=== {} ===\n{}",
         pwd, pwd_files_str, programs_str, ostype, shell, history_header, history_str
     )
 }

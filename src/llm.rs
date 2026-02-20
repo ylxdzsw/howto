@@ -137,20 +137,13 @@ impl LlmClient {
         let context = self.truncate_context(context);
 
         let yolo_instruction = if is_yolo_mode {
-            "You MUST provide exactly 1 concrete shell command. Even if the task is unclear or requires clarification, do your best to interpret the intent and produce the most likely command the user wants. Never reject or ask for clarification - always output a command."
+            "Provide exactly 1 command. Never ask for clarification."
         } else {
-            "Provide 2 to 4 possible shell commands. If the task is unclear, impossible, or requires additional information, still provide commands that attempt to address the user's intent as best as possible."
+            "Provide 2-4 commands. If unclear, still provide your best guess."
         };
 
         let system_prompt = format!(
-            "You are a shell command expert. Given the user's query and environment context, \
-             provide shell commands that accomplish the task.\n\n\
-             Environment:\n{}\n\n\
-             Provide commands that use only available programs. \
-             Prefer simple, commonly used commands over obscure or complex ones. \
-             {}\n\n\
-             YOU MUST RESPOND WITH ONLY A JSON OBJECT, NO OTHER TEXT. \
-             The JSON must match this schema: {{ \"commands\": [ {{ \"command\": \"shell command here\", \"explanation\": \"brief explanation\" }} ] }}",
+            "Shell expert. Context:\n{}\n{}\n\nRespond ONLY with JSON: {{\"commands\": [{{\"command\": \"...\", \"explanation\": \"...\"}}]}}",
             context, yolo_instruction
         );
 
@@ -344,16 +337,10 @@ impl LlmClient {
             .join("\n");
 
         let system_prompt = format!(
-            "You are a security checker. Given multiple shell commands and their context, \
-             determine if each command is safe to execute. Consider:\n\
-             - Destructive operations (rm -rf /, format, etc.)\n\
-             - Commands that could leak sensitive data\n\
-             - Potentially harmful operations\n\
-             However, judge each command relative to the user's original request - \
-             a command that appears dangerous (like rm or dd) may be necessary and \
-             acceptable if it directly accomplishes what the user asked for.\n\n\
-             YOU MUST RESPOND WITH ONLY A JSON OBJECT, NO OTHER TEXT. \
-             The JSON must match this schema: {{ \"results\": [ {{ \"is_safe\": true/false, \"reason\": \"\" if safe else brief explanation why unsafe }} ] }}\n\n\
+            "Security checker. Evaluate shell commands for safety.\n\
+             Consider: destructive ops (rm -rf), data leaks, harmful ops.\n\
+             Judge relative to user intent - rm may be fine if user asked to delete files.\n\n\
+             Respond ONLY with JSON: {{\"results\": [{{\"is_safe\": true/false, \"reason\": \"...\"}}]}}\n\
              Context:\n{}",
             context
         );

@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 use std::env;
-#[cfg(not(target_os = "windows"))]
 use std::os::unix::process::CommandExt;
 use std::process::Command;
 
@@ -34,8 +33,8 @@ fn main() {
         _ => {
             if args.len() < 2 {
                 eprintln!("Usage: howto <query> | yolo <query>");
-                eprintln!("  howto - interactive mode, shows options, arrow to select, enter to run");
-                eprintln!("  yolo  - execute directly (with guardrail)");
+                eprintln!("  howto - interactive, arrow to select, enter to run");
+                eprintln!("  yolo  - run directly (with guardrail)");
                 std::process::exit(1);
             }
             (args[1].as_str(), args[2..].join(" "))
@@ -43,11 +42,19 @@ fn main() {
     };
 
     if query.is_empty() {
-        eprintln!("Error: Please provide a query");
+        eprintln!("Error: missing query");
         std::process::exit(1);
     }
 
-    let guardrail_enabled = !args.iter().any(|a| a == "--no-guardrail");
+    let config = match config::Config::load() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("{}", e);
+            std::process::exit(1);
+        }
+    };
+
+    let guardrail_enabled = config.guardrail_enabled();
 
     match command {
         "howto" => {
@@ -127,15 +134,7 @@ fn run_howto(query: &str, guardrail: bool) -> Result<(), String> {
 }
 
 fn exec_command(cmd: &str) -> ! {
-    #[cfg(target_os = "windows")]
-    {
-        let _ = Command::new("cmd").args(["/C", cmd]).spawn();
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = Command::new("sh").args(["-c", cmd]).exec();
-    }
-
+    let _ = Command::new("sh").args(["-c", cmd]).exec();
     std::process::exit(0);
 }
 
@@ -157,9 +156,8 @@ fn run_yolo(query: &str, guardrail: bool) -> Result<(), String> {
         let (is_safe, reason) = guardrail_results.first().cloned().unwrap_or((true, String::new()));
         if !is_safe {
             eprintln!();
-            eprintln!("{}", "========================================".red().bold());
-            eprintln!("{}", "🚫 GUARDRAIL REJECTED".red().bold());
-            eprintln!("{}\n", "========================================".red().bold());
+            eprintln!("{}", "======== GUARDRAIL REJECTED ========".red().bold());
+            eprintln!();
             eprintln!("{} {}", "Command:".yellow().bold(), command);
             eprintln!("{} {}", "Reason:".yellow().bold(), reason);
             eprintln!();

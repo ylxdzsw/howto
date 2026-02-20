@@ -50,9 +50,11 @@ pub fn interactive_select(
             {
                 match handle_key_event(key, selected, commands.len()) {
                     KeyAction::Select(new_selected) => {
-                        selected = new_selected;
-                        previous_line_count =
-                            render(warnings, commands, guardrail_unavailable, selected, previous_line_count)?;
+                        if new_selected != selected {
+                            selected = new_selected;
+                            previous_line_count =
+                                render(warnings, commands, guardrail_unavailable, selected, previous_line_count)?;
+                        }
                     }
                     KeyAction::Execute => {
                         let cmd = commands[selected].command.clone();
@@ -75,9 +77,7 @@ pub fn interactive_select(
     })()?;
 
     if let Some((cmd, reason)) = pending_warning {
-        eprintln!("\r\n{}", "========================================".red().bold());
-        eprintln!("\r\n{}", "⚠ WARNING".red().bold());
-        eprintln!("\r\n{}\r\n", "========================================".red().bold());
+        eprintln!("\r\n{}", "======== WARNING ========".red().bold());
         eprintln!("\r\n{}", reason);
         eprintln!("\r\n\r\nProceed anyway? (y/n): ");
         let mut input = String::new();
@@ -148,15 +148,13 @@ fn render(
         writeln!(
             stdout,
             "\r\n{}",
-            "⚠ WARNING: Guardrail not available - proceeding without safety checks"
-                .yellow()
-                .bold()
+            "⚠ Guardrail unavailable - no safety checks".yellow().bold()
         )
         .map_err(|e| format!("Failed to write warning: {}", e))?;
         line_count += 2;
     }
 
-    let header = "↑↓ to select, Enter to execute, Ctrl+C to abort, Esc to cancel";
+    let header = "↑↓ select · Enter execute · Ctrl+C/Esc cancel";
     writeln!(stdout, "\r\n{}\r\n", header.yellow().bold()).map_err(|e| format!("Failed to write header: {}", e))?;
     line_count += 3;
 

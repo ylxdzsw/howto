@@ -6,7 +6,7 @@ width: 80
 height: 24
 lines:
   - ""
-  - "↑↓ to select, Enter to execute, Ctrl+C to abort, Esc to cancel"
+  - ↑↓ select · Enter execute · Ctrl+C/Esc cancel
   - ""
   - ""
   - ▶ ls -la

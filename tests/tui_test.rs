@@ -117,6 +117,7 @@ fn create_test_config() {
         "api_key": "test-key",
         "model": "test/model",
         "reasoning_enabled": false,
+        "guardrail_enabled": true,
         "guardrail_reasoning_enabled": false,
         "api_url": "http://127.0.0.1:8765/api/v1/chat/completions"
     }"#;
@@ -1148,4 +1149,168 @@ fn test_tui_long_command_wrapping() {
     assert!(snapshot.contains_text("kubectl"), "Should contain kubectl command");
 
     insta::assert_yaml_snapshot!("long_commands", snapshot);
+}
+
+#[test]
+#[serial]
+fn test_tui_single_option_press_up_no_duplicate_header() {
+    start_mock_server_once();
+    create_test_config();
+
+    let mut cmd = CommandBuilder::new(howto_path());
+    cmd.arg("single");
+    cmd.env("XDG_CONFIG_HOME", get_config_dir().to_str().unwrap());
+
+    let mut harness = TestHarness::new(80, 24, cmd).expect("Failed to create harness");
+
+    harness.wait_for_text("ls", 3000).expect("TUI didn't render");
+
+    for _ in 0..3 {
+        harness.send_arrow_up().expect("Failed to send up arrow");
+        std::thread::sleep(Duration::from_millis(200));
+        harness.read_and_process(100).expect("Failed to read");
+    }
+
+    let final_snapshot = harness.capture_snapshot();
+    let final_output = strip_ansi_codes(&final_snapshot.lines.join("\n"));
+    let header_full = "↑↓ select · Enter execute · Ctrl+C/Esc cancel";
+    let header_count = final_output.matches(header_full).count();
+
+    assert_eq!(
+        header_count, 1,
+        "Full header should appear exactly once, but found {} times. Output:\n{}",
+        header_count, final_output
+    );
+}
+
+#[test]
+#[serial]
+fn test_tui_single_option_press_down() {
+    start_mock_server_once();
+    create_test_config();
+
+    let mut cmd = CommandBuilder::new(howto_path());
+    cmd.arg("single");
+    cmd.env("XDG_CONFIG_HOME", get_config_dir().to_str().unwrap());
+
+    let mut harness = TestHarness::new(80, 24, cmd).expect("Failed to create harness");
+
+    harness.wait_for_text("ls", 3000).expect("TUI didn't render");
+
+    let initial_len = harness.get_raw_output().len();
+
+    for _ in 0..3 {
+        harness.send_arrow_down().expect("Failed to send down arrow");
+        std::thread::sleep(Duration::from_millis(200));
+        harness.read_and_process(100).expect("Failed to read");
+    }
+
+    let final_len = harness.get_raw_output().len();
+    let growth = final_len - initial_len;
+
+    assert!(
+        growth < 1000,
+        "Output should not grow significantly when pressing down on single option. Grew by {} bytes. Output:\n{}",
+        growth,
+        strip_ansi_codes(&String::from_utf8_lossy(harness.get_raw_output()).to_string())
+    );
+}
+
+#[test]
+#[serial]
+fn test_tui_two_options_press_up_at_top() {
+    start_mock_server_once();
+    create_test_config();
+
+    let mut cmd = CommandBuilder::new(howto_path());
+    cmd.arg("test query");
+    cmd.env("XDG_CONFIG_HOME", get_config_dir().to_str().unwrap());
+
+    let mut harness = TestHarness::new(80, 24, cmd).expect("Failed to create harness");
+
+    harness.wait_for_text("ls -la", 3000).expect("TUI didn't render");
+    let initial_snapshot = harness.capture_snapshot();
+    let initial_marker_line = initial_snapshot.get_selection_marker_line();
+
+    for _ in 0..3 {
+        harness.send_arrow_up().expect("Failed to send up arrow");
+        std::thread::sleep(Duration::from_millis(200));
+        harness.read_and_process(100).expect("Failed to read");
+    }
+
+    let final_snapshot = harness.capture_snapshot();
+    let final_marker_line = final_snapshot.get_selection_marker_line();
+
+    assert_eq!(
+        initial_marker_line, final_marker_line,
+        "Selection marker should stay at top when pressing up at top"
+    );
+}
+
+#[test]
+#[serial]
+fn test_tui_two_options_press_down_at_bottom() {
+    start_mock_server_once();
+    create_test_config();
+
+    let mut cmd = CommandBuilder::new(howto_path());
+    cmd.arg("test query");
+    cmd.env("XDG_CONFIG_HOME", get_config_dir().to_str().unwrap());
+
+    let mut harness = TestHarness::new(80, 24, cmd).expect("Failed to create harness");
+
+    harness.wait_for_text("ls -la", 3000).expect("TUI didn't render");
+
+    harness.send_arrow_down().expect("Failed to send down");
+    harness.wait_for_stable(200).expect("Output didn't stabilize");
+
+    let after_first_down = harness.capture_snapshot();
+    let marker_after_first = after_first_down.get_selection_marker_line();
+
+    for _ in 0..3 {
+        harness.send_arrow_down().expect("Failed to send down arrow");
+        std::thread::sleep(Duration::from_millis(200));
+        harness.read_and_process(100).expect("Failed to read");
+    }
+
+    let final_snapshot = harness.capture_snapshot();
+    let final_marker = final_snapshot.get_selection_marker_line();
+
+    assert_eq!(
+        marker_after_first, final_marker,
+        "Selection marker should stay at bottom when pressing down at bottom"
+    );
+}
+
+#[test]
+#[serial]
+fn test_tui_no_duplicate_header_on_boundary_navigation() {
+    start_mock_server_once();
+    create_test_config();
+
+    let mut cmd = CommandBuilder::new(howto_path());
+    cmd.arg("single");
+    cmd.env("XDG_CONFIG_HOME", get_config_dir().to_str().unwrap());
+
+    let mut harness = TestHarness::new(80, 24, cmd).expect("Failed to create harness");
+
+    harness.wait_for_text("ls", 3000).expect("TUI didn't render");
+
+    for _ in 0..5 {
+        harness.send_arrow_up().expect("Failed to send up arrow");
+        std::thread::sleep(Duration::from_millis(150));
+        harness.send_arrow_down().expect("Failed to send down arrow");
+        std::thread::sleep(Duration::from_millis(150));
+    }
+
+    let final_output = strip_ansi_codes(&String::from_utf8_lossy(harness.get_raw_output()).to_string());
+
+    let full_header = "↑↓ select · Enter execute · Ctrl+C/Esc cancel";
+    let occurrences: Vec<_> = final_output.match_indices(full_header).collect();
+    assert!(
+        occurrences.len() <= 1,
+        "Full header should not be duplicated. Found {} occurrences.\nFull output:\n{}",
+        occurrences.len(),
+        final_output
+    );
 }
