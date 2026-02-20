@@ -3,17 +3,18 @@ use std::time::Duration;
 use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
 
+use crate::cache::QueryCacheManager;
 use crate::config::Config;
 #[cfg(debug_assertions)]
 use crate::debug;
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct Command {
     pub command: String,
     pub explanation: String,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct CommandsResponse {
     pub commands: Vec<Command>,
 }
@@ -134,6 +135,13 @@ impl LlmClient {
     }
 
     pub fn query(&self, context: &str, query: &str, is_yolo_mode: bool) -> Result<CommandsResponse, String> {
+        let query_cache = QueryCacheManager::new();
+        if let Some(cached) = query_cache.get(query, is_yolo_mode) {
+            #[cfg(debug_assertions)]
+            debug::log_custom(&format!("📥 QUERY CACHE HIT for: {}", query));
+            return Ok(cached);
+        }
+
         let context = self.truncate_context(context);
 
         let yolo_instruction = if is_yolo_mode {
@@ -237,8 +245,17 @@ impl LlmClient {
             .ok_or_else(|| "No response from LLM".to_string())?;
 
         match serde_json::from_str::<CommandsResponse>(&content) {
-            Ok(response) => Ok(response),
-            Err(_) => parse_plain_text_commands(&content, is_yolo_mode),
+            Ok(response) => {
+                let query_cache = QueryCacheManager::new();
+                query_cache.set(query, is_yolo_mode, response.clone());
+                Ok(response)
+            }
+            Err(_) => {
+                let response = parse_plain_text_commands(&content, is_yolo_mode)?;
+                let query_cache = QueryCacheManager::new();
+                query_cache.set(query, is_yolo_mode, response.clone());
+                Ok(response)
+            }
         }
     }
 }
