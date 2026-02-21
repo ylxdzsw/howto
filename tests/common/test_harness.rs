@@ -136,39 +136,7 @@ impl TestHarness {
         }
     }
 
-    pub fn wait_for_stable(&mut self, duration_ms: u64) -> Result<(), String> {
-        let start = std::time::Instant::now();
-        let mut last_snapshot = self.capture_snapshot();
-
-        loop {
-            if start.elapsed().as_millis() as u64 > duration_ms * 2 {
-                return Err("Timeout waiting for stable output".to_string());
-            }
-
-            std::thread::sleep(Duration::from_millis(duration_ms));
-            self.read_and_process(50)?;
-
-            let current_snapshot = self.capture_snapshot();
-            if current_snapshot.lines == last_snapshot.lines {
-                return Ok(());
-            }
-            last_snapshot = current_snapshot;
-        }
-    }
-
     pub fn get_raw_output(&self) -> &[u8] {
         &self.output_buffer
-    }
-
-    pub fn get_cursor_position(&self) -> (usize, usize) {
-        self.emulator.get_cursor_position()
-    }
-
-    pub fn find_text(&self, text: &str) -> Vec<(usize, usize)> {
-        self.emulator.find_text(text)
-    }
-
-    pub fn contains_text(&self, text: &str) -> bool {
-        self.emulator.contains_text(text)
     }
 }

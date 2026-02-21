@@ -42,25 +42,8 @@ impl TerminalEmulator {
         }
     }
 
-    pub fn find_text(&self, text: &str) -> Vec<(usize, usize)> {
-        let mut positions = Vec::new();
-        let lines = self.get_lines();
-
-        for (row, line) in lines.iter().enumerate() {
-            if let Some(col) = line.find(text) {
-                positions.push((row, col));
-            }
-        }
-
-        positions
-    }
-
     pub fn contains_text(&self, text: &str) -> bool {
         self.get_output_text().contains(text)
-    }
-
-    pub fn get_cursor_position(&self) -> (usize, usize) {
-        (0, 0)
     }
 }
 
@@ -69,19 +52,15 @@ fn strip_ansi_codes(s: &str) -> String {
     let mut chars = s.chars().peekable();
 
     while let Some(c) = chars.next() {
-        if c == '\x1b' {
-            if let Some(&next) = chars.peek() {
-                if next == '[' {
-                    chars.next();
-                    while let Some(&ch) = chars.peek() {
-                        chars.next();
-                        if ch.is_ascii_alphabetic() {
-                            break;
-                        }
-                    }
-                    continue;
+        if c == '\x1b' && chars.peek() == Some(&'[') {
+            chars.next();
+            while let Some(&ch) = chars.peek() {
+                chars.next();
+                if ch.is_ascii_alphabetic() {
+                    break;
                 }
             }
+            continue;
         } else {
             result.push(c);
         }
